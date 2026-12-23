@@ -1,0 +1,21 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+
+def _db_url() -> str:
+    url = os.environ["DATABASE_URL"]
+    # SQLAlchemy needs the driver named explicitly to use psycopg 3.
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    # Fail fast on unreachable addresses instead of hanging (see README: IPv6 note).
+    if "connect_timeout" not in url:
+        url += ("&" if "?" in url else "?") + "connect_timeout=5"
+    return url
+
+
+DATABASE_URL = _db_url()
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
