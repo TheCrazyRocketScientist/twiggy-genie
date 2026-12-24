@@ -19,3 +19,5 @@ def _db_url() -> str:
 
 DATABASE_URL = _db_url()
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+# Seconds per order stage in the status simulator (PLACED -> ... -> DELIVERED).
+ORDER_STAGE_SECONDS = int(os.environ.get("ORDER_STAGE_SECONDS", "45"))
