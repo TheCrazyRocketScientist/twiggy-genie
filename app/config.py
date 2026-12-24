@@ -21,3 +21,5 @@ DATABASE_URL = _db_url()
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 # Seconds per order stage in the status simulator (PLACED -> ... -> DELIVERED).
 ORDER_STAGE_SECONDS = int(os.environ.get("ORDER_STAGE_SECONDS", "45"))
+# Public URL of this deployment (used as the issuer in MCP auth metadata).
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000")

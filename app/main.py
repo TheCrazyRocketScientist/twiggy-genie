@@ -1,10 +1,20 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from sqlalchemy import text
 
 from app.api_account import router as account_router
 from app.db import engine
+from app.mcp_server import mcp, mcp_app
 
-app = FastAPI(title="Twiggy")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy", lifespan=lifespan)
 app.include_router(account_router)
 
 
@@ -13,3 +23,7 @@ def health():
     with engine.connect() as conn:
         conn.execute(text("select 1"))
     return {"status": "ok", "db": "ok"}
+
+
+# Serves POST /mcp. Mounted last at the root so the routes above take precedence.
+app.mount("/", mcp_app)
