@@ -1,0 +1,21 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Render adds uv automatically because uv.lock is in the repo root; Python version comes from .python-version.
+services:
+  - type: web
+    name: twiggy
+    runtime: python
+    region: singapore # same region as the Neon database
+    plan: free # spins down after 15 min idle (~1 min cold start); switch to a paid plan before judging
+    branch: main
+    buildCommand: uv sync --frozen --no-dev
+    startCommand: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Neon pooled connection string; entered in the Render dashboard
+      - key: PUBLIC_BASE_URL
+        sync: false # e.g. https://twiggy.onrender.com
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: ORDER_STAGE_SECONDS
+        value: "45"
