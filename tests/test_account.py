@@ -36,8 +36,13 @@ def test_eval_token_normalises_aliases(client, eval_user):
     assert me["allergens"] == ["dairy", "peanut", "tree_nut"]  # "nuts" -> both nut allergens
 
 
+def test_eval_token_keeps_untracked_allergens(client, eval_user):
+    me = client.get("/api/me", headers=auth(eval_user(allergens=["Sesame", "peanut"]))).json()
+    assert me["allergens"] == ["peanut", "sesame"]
+
+
 def test_eval_token_rejects_unknown_values(client):
-    for bad in ({"diet": "carnivore"}, {"allergens": ["sesame"]}, {"city": "Atlantis"}):
+    for bad in ({"diet": "carnivore"}, {"city": "Atlantis"}):
         body = {"diet": "veg", "allergens": [], "city": "Pune", "budget": 500, **bad}
         assert client.post("/api/eval/token", json=body).status_code == 422, bad
 

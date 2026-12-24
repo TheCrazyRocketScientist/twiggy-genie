@@ -1,8 +1,8 @@
 """Request/response models for the REST API, with input normalisation.
 
-Normalisation is deliberately strict in one direction: unknown allergens are
-rejected rather than silently dropped, because dropping one would hide a
-real allergy from every guardrail downstream.
+Allergens the catalogue does not track (e.g. "sesame") are kept, never
+dropped: dropping one would hide a real allergy. Guardrails report them as
+unverifiable so the agent can warn the user.
 """
 
 import uuid
@@ -49,8 +49,8 @@ def normalize_allergens(values: list[str]) -> list[str]:
             out.add(key)
         elif key in _ALLERGEN_ALIASES:
             out.update(_ALLERGEN_ALIASES[key])
-        else:
-            raise ValueError(f"unknown allergen {v!r}; expected any of {list(ALLERGENS)}")
+        elif key:
+            out.add(key.replace(" ", "_"))
     return sorted(out)
 
 

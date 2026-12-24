@@ -53,10 +53,11 @@ class Profile(SQLModel, table=True):
     __tablename__ = "profiles"
     __table_args__ = (
         CheckConstraint(_in("diet", DIETS), name="diet_valid"),
-        CheckConstraint(ALLERGEN_ARRAY_CHECK, name="allergens_valid"),
     )
     user_id: uuid.UUID = Field(foreign_key="users.id", primary_key=True, ondelete="CASCADE")
     diet: str
+    # May include allergens the catalogue does not track (e.g. "sesame"); those are
+    # reported to the user as unverifiable rather than dropped.
     allergens: list[str] = Field(default_factory=list, sa_column=Column(ARRAY(String), nullable=False))
     budget: Optional[int] = None  # default budget in ₹
     city: str
