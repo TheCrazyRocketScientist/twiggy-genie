@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Twiggy commerce API, MCP server and Genie ordering agent"
 requires-python = ">=3.12"
 dependencies = [
+    "bcrypt>=5.1.0",
     "fastapi>=0.168.4",
     "psycopg[binary]>=3.3.11",
     "python-dotenv>=1.2.4",
