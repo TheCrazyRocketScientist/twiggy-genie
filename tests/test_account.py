@@ -1,6 +1,6 @@
 import uuid
 
-from tests.conftest import auth, track
+from tests.helpers import auth, track
 
 SIGNUP = {
     "password": "correct horse battery", "name": "Asha", "diet": "jain", "allergens": ["peanut"],

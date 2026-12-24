@@ -5,7 +5,6 @@ out of the main database. Users created by tests are deleted afterwards.
 """
 
 import os
-import uuid
 from pathlib import Path
 
 import pytest
@@ -22,27 +21,17 @@ from sqlmodel import Session  # noqa: E402
 from app.db import engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
-
-_created: list[uuid.UUID] = []
+from tests.helpers import created_users, track  # noqa: E402
 
 
 @pytest.fixture(scope="session")
 def client():
     with TestClient(app) as c:
         yield c
-    if _created:
+    if created_users:
         with Session(engine) as s:
-            s.exec(delete(User).where(User.id.in_(_created)))
+            s.exec(delete(User).where(User.id.in_(created_users)))
             s.commit()
-
-
-def auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
-
-
-def track(client, token: str) -> str:
-    _created.append(uuid.UUID(client.get("/api/me", headers=auth(token)).json()["id"]))
-    return token
 
 
 @pytest.fixture
