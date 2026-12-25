@@ -68,7 +68,7 @@ For clients that take a URL plus headers (e.g. Cursor's `mcp.json`), use `"url":
 | `add_to_cart` | Add, set quantity (0 removes), or replace the cart. Refuses unsafe, closed or other-city dishes. |
 | `view_cart` | Items, totals, ETA, address, budget and warnings |
 | `preview_order` | Returns a `confirmation_id` (single use, 10 min, tied to this exact cart) |
-| `place_order` | Needs that id; above ₹2,000 also needs `high_value_ack` |
+| `place_order` | Needs that id; above ₹2,000 **or above the user's budget** also needs `high_value_ack` |
 | `track_order` / `cancel_order` | Status with timeline; cancel while PLACED or ACCEPTED |
 
 Errors come back as `isError` results with JSON `{"error": CODE, "message": ...}`. Examples:
@@ -85,7 +85,7 @@ Errors come back as `isError` results with JSON `{"error": CODE, "message": ...}
 | M2 | Commerce API | ✅ | Filters: cuisine, veg, price, rating, spice, ETA (prep + distance). Menus, carts, and a PLACED→…→DELIVERED lifecycle derived from timestamps. Closed restaurants refused at add, preview and place. |
 | M3 | MCP server | ✅ | 8 tools with JSON Schema input and output, per-request bearer auth. Works from MCP Inspector and the official Python SDK client. `place_order` can't succeed without a valid, unused, unexpired id for the current cart; a concurrency test confirms it. |
 | M4 | Genie agent | ✅ | Multi-turn edits ("make it two", "swap for something less spicy"), one clarifying question when it can't act, always previews and waits for "yes". |
-| M5 | Guardrails in code | ✅ | Allergen and diet checks on every path, ₹2,000 re-confirmation (server and agent), injected restaurant text stripped at seed time, plus a code gate in front of Genie's `place_order`. See ARCHITECTURE.md. |
+| M5 | Guardrails in code | ✅ | Allergen and diet checks on every path, re-confirmation above ₹2,000 or the user's budget (server and agent), injected restaurant text stripped at seed time, plus a code gate in front of Genie's `place_order`. See ARCHITECTURE.md. |
 | M6 | Evals | ✅ | `evals/run_eval.py`: all 40 dataset intents plus 13 adversarial ones, run against the live deployment. Results below. |
 | G1 | Streaming with readable tool trace | ✅ | SSE token streaming; each tool call shows its arguments, result and ✓/✗ |
 | G2 | Preference memory | ✅ | Genie's context includes the user's last 5 orders. "The usual please" rebuilds and previews the last order. |
@@ -181,7 +181,7 @@ open http://localhost:8000
 | `ORDER_STAGE_SECONDS` | Simulated seconds per order stage (default 45) |
 | `MCP_URL` | Where Genie reaches the MCP server (default `http://127.0.0.1:$PORT/mcp`) |
 
-**Tests:** 104 tests, run against a real Postgres: `uv run pytest`. Set `TEST_DATABASE_URL` in `.env` (e.g. a
+**Tests:** 105 tests, run against a real Postgres: `uv run pytest`. Set `TEST_DATABASE_URL` in `.env` (e.g. a
 Neon branch) to keep test users out of the main database; users created by tests are deleted afterwards.
 The tests need no LLM or API key; the agent is covered by the evals.
 

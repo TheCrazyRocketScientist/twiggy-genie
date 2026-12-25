@@ -48,7 +48,7 @@ def test_eval_token_drives_full_order_flow(client, eval_user):
     err, s = call(client, tok, "search_restaurants", query="paneer", max_price=300)
     assert not err and s["restaurants"]
     dish = s["restaurants"][0]["top_dishes"][0]["id"]
-    assert not call(client, tok, "add_to_cart", dish_id=dish, quantity=2)[0]
+    assert not call(client, tok, "add_to_cart", dish_id=dish)[0]
     err, p = call(client, tok, "preview_order")
     assert not err and p["confirmation_id"].startswith("cnf_")
     err, o = call(client, tok, "place_order", confirmation_id=p["confirmation_id"])

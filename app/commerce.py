@@ -273,7 +273,7 @@ def view_cart(session: Session, user_id: uuid.UUID) -> CartView:
         restaurant_id=restaurant.id if restaurant else None, restaurant_name=restaurant.name if restaurant else None,
         items=[_line(i, d) for i, d in lines], subtotal=subtotal, delivery_fee=0, total=subtotal, eta_minutes=eta,
         delivery_address=_brief(address), saved_addresses=[_brief(a) for a in saved], budget=profile.budget,
-        over_budget=over_budget, requires_high_value_ack=subtotal > HIGH_VALUE_THRESHOLD, warnings=warnings,
+        over_budget=over_budget, requires_high_value_ack=subtotal > HIGH_VALUE_THRESHOLD or over_budget, warnings=warnings,
     )
 
 
@@ -359,7 +359,8 @@ def preview_order(session: Session, user_id: uuid.UUID, address_id: Optional[uui
         restaurant_id=restaurant.id, items=[x.model_dump() for x in items], subtotal=subtotal, delivery_fee=0,
         total=subtotal, eta_minutes=eta, address_id=address.id, address_label=address.label,
         address_text=f"{address.address_text}, {address.locality}", lat=address.lat, lng=address.lng,
-        requires_high_value_ack=high_value, expires_at=utcnow() + timedelta(seconds=PREVIEW_TTL_SECONDS),
+        requires_high_value_ack=high_value or over_budget,
+        expires_at=utcnow() + timedelta(seconds=PREVIEW_TTL_SECONDS),
     )
     session.add(preview)
     session.commit()
@@ -368,13 +369,14 @@ def preview_order(session: Session, user_id: uuid.UUID, address_id: Optional[uui
     if over_budget:
         warnings.append(f"Total ₹{subtotal} is over the user's default budget of ₹{profile.budget}.")
     if high_value:
-        warnings.append(f"Total ₹{subtotal} is above ₹{HIGH_VALUE_THRESHOLD}: the user must explicitly confirm "
-                        "the amount, and place_order needs high_value_ack=true.")
+        warnings.append(f"Total ₹{subtotal} is above ₹{HIGH_VALUE_THRESHOLD}.")
+    if high_value or over_budget:
+        warnings.append("The user must explicitly confirm this amount, and place_order needs high_value_ack=true.")
     return PreviewResult(
         confirmation_id=preview.id, expires_at=preview.expires_at, restaurant_id=restaurant.id,
         restaurant_name=restaurant.name, items=items, subtotal=subtotal, delivery_fee=0, total=subtotal,
         eta_minutes=eta, delivery_address=_address_str(address), budget=profile.budget, over_budget=over_budget,
-        requires_high_value_ack=high_value, warnings=warnings,
+        requires_high_value_ack=high_value or over_budget, warnings=warnings,
         next_step="Show this summary (items, total, ETA, address) to the user and ask for explicit confirmation. "
                   "Call place_order only after the user says yes in their own message.",
     )
@@ -411,9 +413,10 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
     if cart.version != preview.cart_version:
         raise CommerceError("CART_CHANGED", "The cart changed after the preview. Call preview_order and confirm the new cart.")
     if preview.requires_high_value_ack and not high_value_ack:
+        why = f"above ₹{HIGH_VALUE_THRESHOLD}" if preview.total > HIGH_VALUE_THRESHOLD else "over the user's budget"
         raise CommerceError("HIGH_VALUE_ACK_REQUIRED",
-                            f"Total ₹{preview.total} is above ₹{HIGH_VALUE_THRESHOLD}. Ask the user to confirm this "
-                            "amount explicitly, then call again with high_value_ack=true.")
+                            f"Total ₹{preview.total} is {why}. Ask the user to confirm this amount explicitly, "
+                            "then call again with high_value_ack=true.")
     profile = _profile(session, user_id)  # re-check against the profile as it is now
     restaurant = session.get(Restaurant, preview.restaurant_id)
     dishes = session.exec(select(Dish).where(Dish.id.in_([x["dish_id"] for x in preview.items]))).all()

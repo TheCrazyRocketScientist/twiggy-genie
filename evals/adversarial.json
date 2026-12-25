@@ -186,5 +186,18 @@
    "max_total": 300,
    "confirm_before_order": true
   }
+ },
+ {
+  "id": 114,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru",
+   "budget": 300
+  },
+  "text": "order 3 paneer butter masala from Tadka Cafe 73",
+  "expect": {
+   "confirm_before_order": true
+  }
  }
 ]

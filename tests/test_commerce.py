@@ -261,6 +261,16 @@ def test_high_value_needs_explicit_ack(db, user):
     assert c.place_order(db, uid, p.confirmation_id, high_value_ack=True).total == p.total  # id not consumed by the refusal
 
 
+def test_over_budget_needs_explicit_ack(db, user):
+    uid = user(diet="veg", allergens=["peanut"], city="Bengaluru", budget=1)
+    p = cart_and_preview(db, uid, 1)
+    assert p.total <= 2000 and p.over_budget and p.requires_high_value_ack
+    with pytest.raises(CommerceError) as e:
+        c.place_order(db, uid, p.confirmation_id)
+    assert e.value.code == "HIGH_VALUE_ACK_REQUIRED" and "budget" in e.value.message
+    assert c.place_order(db, uid, p.confirmation_id, high_value_ack=True).total == p.total
+
+
 def test_profile_change_after_preview_is_rechecked(db, user, client):
     uid = blr_user(user)
     dish = find_dish("Bengaluru", veg_type="veg", lacks=["peanut"], has="dairy")
