@@ -17,5 +17,7 @@ services:
         sync: false # e.g. https://twiggy.onrender.com
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: SARVAM_API_KEY # optional: server voice (Hinglish speech-to-text, Indian TTS)
+        sync: false
       - key: ORDER_STAGE_SECONDS
         value: "45"

@@ -29,3 +29,4 @@ MCP_URL = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '
 # Denial-of-wallet limits for /api/chat (the only endpoint that spends model money). In memory: a restart resets them.
 CHAT_TURNS_PER_MINUTE = int(os.environ.get("CHAT_TURNS_PER_MINUTE", "10"))
 CHAT_DAILY_BUDGET_USD = float(os.environ.get("CHAT_DAILY_BUDGET_USD", "1.5"))
+SARVAM_API_KEY = os.environ.get("SARVAM_API_KEY", "").strip()  # optional: voice falls back to the browser's speech APIs

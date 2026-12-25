@@ -92,7 +92,7 @@ Errors come back as `isError` results with JSON `{"error": CODE, "message": ...}
 | G3 | Live tracking pushed into chat | ✅ | `GET /api/orders/{id}/events` (SSE). Status changes appear as chat messages and in the tracker. |
 | Bonus | Hinglish | ✅ | Replies in Hinglish when the user writes Hinglish; "haan"/"ji" count as yes |
 | Bonus | Time-of-day and weather suggestions | ✅ | Genie's context has the day, the part of day and the city's current weather (Open-Meteo, no key; cached hourly; left out if unavailable), for suggestions when the user is undecided |
-| Bonus | Voice | ✅ | 🎤 in the composer (browser speech recognition, `en-IN`; Chrome, Edge, Safari). Replies to spoken turns are read aloud. A spoken "yes" is ordinary text, so it goes through the same confirmation gate. |
+| Bonus | Voice | ✅ | 🎤 in the composer. With `SARVAM_API_KEY` set, the browser records audio and the server transcribes it with **Sarvam** (`saaras:v4`, `mode=translit`, so Hinglish comes back as Latin "haan, order kar do"), then reads replies to spoken turns aloud with Sarvam's Indian voices (`bulbul:v3`). This works in any browser with a microphone. Without the key, it falls back to the browser's own speech APIs (Chrome, Edge, Safari). The transcript is sent as ordinary text and shown in the chat, so a spoken "yes" faces the same confirmation gate as a typed one. |
 | Bonus | Group orders | ✅ | The host clicks *Invite friends* and shares the link. Friends pick dishes from the host's restaurant, and **each portion is checked against the person who eats it**: a non-veg friend can add chicken to a veg host's order, but the host can't add it for themselves. Members' changes invalidate the host's preview, and only the host places the order (with the usual confirmation). REST + UI only; the MCP server keeps exactly 8 tools. |
 
 ---
@@ -261,8 +261,10 @@ open http://localhost:8000
 | `PUBLIC_BASE_URL` | This deployment's URL |
 | `ORDER_STAGE_SECONDS` | Simulated seconds per order stage (default 45) |
 | `MCP_URL` | Where Genie reaches the MCP server (default `http://127.0.0.1:$PORT/mcp`) |
+| `SARVAM_API_KEY` | Optional: server voice (Sarvam speech-to-text and text-to-speech) |
+| `CHAT_TURNS_PER_MINUTE`, `CHAT_DAILY_BUDGET_USD` | Chat limits against denial-of-wallet (defaults 10 and 1.5) |
 
-**Tests:** 212 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
+**Tests:** 214 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
 Neon branch) to keep test users out of the main database; users created by tests are deleted afterwards.
 The tests need no LLM or API key; the agent is covered by the evals.
 
