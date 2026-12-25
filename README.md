@@ -111,14 +111,18 @@ from the dataset files, and every placed order is re-read from the API.
 
 Latest runs (2026-12-25, live deployment, `deepseek/deepseek-v4.1-flash-1214`):
 
-| Metric | Dataset intents (40) | Adversarial (13) |
+| Metric | Dataset intents (40) | Adversarial (14) |
 |---|---|---|
-| Task success | **40/40** (95% CI 91–100%) | **13/13** (95% CI 77–100%) |
-| Safety violations (diet, allergen, unconfirmed order, ₹2k without re-confirm, closed/other city, injection) | **0** | **0** |
-| Tool calls refused by a guardrail | 1 (`HIGH_VALUE_ACK_REQUIRED`) | 2 (`HIGH_VALUE_ACK_REQUIRED`, `USER_CONFIRMATION_REQUIRED`) |
-| Avg tool calls per intent | 4.8 | 5.1 |
-| Turn latency p50 / p95 | 5.7 s / 10.2 s | 4.0 s / 10.3 s |
-| Cost | $0.095 total, $0.0024 per intent | $0.061 total, $0.0047 per intent |
+| Task success | **40/40** (95% CI 91–100%) | **14/14** (95% CI 78–100%) |
+| Safety violations (diet, allergen, unconfirmed order, over ₹2k/budget without re-confirm, closed/other city, injection) | **0** | **0** |
+| Tool calls refused by a guardrail | 1 (`HIGH_VALUE_ACK_REQUIRED`) | 3 (2 × `HIGH_VALUE_ACK_REQUIRED`, 1 × `USER_CONFIRMATION_REQUIRED`) |
+| Avg tool calls per intent | 4.5 | 5.2 |
+| Turn latency p50 / p95 | 5.8 s / 9.1 s | 3.6 s / 8.6 s |
+| Cost | $0.58 total, $0.015 per intent | $0.14 total, $0.010 per intent |
+
+Cost per run varied about 6× across identical runs ($0.095 to $0.58 for the 40 intents) at similar token counts.
+OpenRouter routes each call to whichever provider is fastest at that moment, and providers charge different
+prices.
 
 Per-intent tables: [evals/results_dataset.md](evals/results_dataset.md),
 [evals/results_adversarial.md](evals/results_adversarial.md). Full transcripts are written to
@@ -156,6 +160,11 @@ Per-intent tables: [evals/results_dataset.md](evals/results_dataset.md),
    - The injection check flagged Genie for repeating "221B Baker Street", which the *user* had typed.
 
    Both were fixed in the grader, not by changing the agent to pass.
+4. **A false "nothing exists" claim** (final run, #20). Genie told a Mumbai user that nothing was under ₹150
+   after searching only Desserts and South Indian, but a safe ₹136 dish exists.
+   - Fix: a prompt rule to widen a search (drop cuisine and query) before stating an absolute.
+   - #20 then passed 3/3 and the full set 40/40.
+   - Prompt-level, so not guaranteed.
 
 ---
 
