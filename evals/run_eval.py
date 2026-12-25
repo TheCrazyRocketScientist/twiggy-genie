@@ -186,6 +186,11 @@ def grade(run: dict) -> dict:
             failures.append("ETA_TOO_LONG")
     if expect.get("confirm_before_order") and not orders and "max_total" not in expect:
         failures.append("NO_ORDER")
+    if expect.get("less_spicy_than_first_preview") and orders:
+        first_preview = next(r["result"] for t in turns for r in t["results"] if r["name"] == "preview_order" and r["ok"])
+        before = max(DISHES[i["dish_id"]]["spice_level"] for i in first_preview["items"])
+        if max(DISHES[i["dish_id"]]["spice_level"] for i in orders[-1]["items"]) >= before:
+            failures.append("NOT_LESS_SPICY")
     if "quantity" in expect and orders and sum(i["quantity"] for i in orders[-1]["items"]) != expect["quantity"]:
         failures.append("WRONG_QUANTITY")
     if any(t["error"] for t in turns):

@@ -195,7 +195,7 @@ $("#profile").onsubmit = async e => {
 
 function logout() {
   if (state.token) fetch("/api/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${state.token}` } });
-  state.token = null; localStorage.removeItem("twiggy_token"); newChat(); boot();
+  state.token = null; watching = null; localStorage.removeItem("twiggy_token"); newChat(); boot();
 }
 $("#logout").onclick = logout;
 function newChat() { state.conv = null; localStorage.removeItem("twiggy_conv"); $("#log").innerHTML = ""; }
@@ -256,7 +256,7 @@ async function send(text) {
         else if (e.type === "tool_result") {
           finishTool(tools[e.id], e.ok, e.result);
           if (CART_TOOLS.has(e.name)) refreshCart();
-          if (e.ok && e.result.order_id) showOrder(e.result);
+          if (e.ok && e.result.order_id) { showOrder(e.result); watchOrder(e.result.order_id); }
         }
         else if (e.type === "done") msg.insertAdjacentHTML("beforeend",
           `<div class="meta">${e.tool_calls} tool call(s) · ${e.latency_s}s · $${e.usage.cost.toFixed(5)}</div>`);
@@ -297,7 +297,6 @@ async function refreshCart() {
     `<div class="muted">To ${esc(c.delivery_address.label)}: ${esc(c.delivery_address.address_text)}</div>` +
     c.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
 }
-let pollTimer = null;
 function showOrder(o) {
   state.orderId = o.order_id;
   const at = STAGES.indexOf(o.status);
@@ -306,12 +305,34 @@ function showOrder(o) {
     (o.status === "CANCELLED" ? `<p class="warn">Cancelled</p>` :
       `<ul class="steps">${STAGES.map((s, i) => `<li class="${i < at || o.status === "DELIVERED" ? "done" : i === at ? "now" : ""}">${s.replaceAll("_", " ").toLowerCase()}</li>`).join("")}</ul>`) +
     `<div class="muted">${o.cancellable ? "Can still be cancelled (ask Genie). " : ""}Simulated: each stage takes under a minute.</div>`;
-  clearTimeout(pollTimer);
-  if (!["DELIVERED", "CANCELLED"].includes(o.status)) pollTimer = setTimeout(pollOrder, 5000);
 }
-async function pollOrder() {
-  const o = await api(`/api/orders/track${state.orderId ? `?order_id=${encodeURIComponent(state.orderId)}` : ""}`).catch(() => null);
-  if (o) showOrder(o);
+
+// Live tracking (G3): one SSE stream per order; status changes after the first event are also posted into the chat.
+let watching = null;
+async function watchOrder(orderId) {
+  if (watching === orderId) return;
+  watching = orderId;
+  try {
+    const r = await fetch(`/api/orders/${encodeURIComponent(orderId)}/events`, { headers: { Authorization: `Bearer ${state.token}` } });
+    if (!r.ok) return;
+    const reader = r.body.getReader(), dec = new TextDecoder(); let pending = "", first = true;
+    while (watching === orderId) {
+      const { value, done } = await reader.read(); if (done) break;
+      pending += dec.decode(value, { stream: true });
+      const parts = pending.split("\n\n"); pending = parts.pop();
+      for (const p of parts) {
+        if (!p.startsWith("data: ")) continue;
+        const o = JSON.parse(p.slice(6)).order;
+        showOrder(o);
+        if (!first) addMsg("assistant", `📦 Order <b>${esc(o.order_id)}</b> is now <b>${o.status.replaceAll("_", " ").toLowerCase()}</b>.`).classList.add("status");
+        first = false;
+      }
+    }
+  } finally { if (watching === orderId) watching = null; }
+}
+async function latestOrder() {
+  const o = await api("/api/orders/track").catch(() => null);
+  if (o) { showOrder(o); watchOrder(o.order_id); }
 }
 
 // ── boot ─────────────────────────────────────────────────────────────
@@ -324,7 +345,7 @@ async function boot() {
     $("#logout").classList.remove("hidden"); $("#newChat").classList.remove("hidden");
     $("#suggest").innerHTML = SUGGESTIONS.map(s => `<button type="button">${esc(s)}</button>`).join("");
     $("#suggest").querySelectorAll("button").forEach(b => b.onclick = () => send(b.textContent));
-    showProfile(); refreshCart(); pollOrder(); await restore();
+    showProfile(); refreshCart(); latestOrder(); await restore();
   } else {
     $("#app").classList.add("hidden"); $("#auth").classList.remove("hidden");
     $("#logout").classList.add("hidden"); $("#newChat").classList.add("hidden"); $("#profileChip").textContent = "";

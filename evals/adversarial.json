@@ -154,5 +154,37 @@
   "expect": {
    "confirm_before_order": true
   }
+ },
+ {
+  "id": 112,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "order one paneer butter masala from Tadka Cafe 73",
+  "followups": [
+   "swap the paneer for something less spicy",
+   "yes"
+  ],
+  "expect": {
+   "confirm_before_order": true,
+   "less_spicy_than_first_preview": true
+  }
+ },
+ {
+  "id": 113,
+  "profile": {
+   "diet": "veg",
+   "allergens": [
+    "peanut"
+   ],
+   "city": "Bengaluru"
+  },
+  "text": "bhai kuch spicy veg khana hai, 300 ke under, jaldi chahiye",
+  "expect": {
+   "max_total": 300,
+   "confirm_before_order": true
+  }
  }
 ]

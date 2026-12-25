@@ -15,7 +15,7 @@ from app.agent import run_turn
 from app.auth import bearer_token, current_user
 from app.commerce_types import CartView, CommerceError, OrderResult
 from app.db import engine, get_session
-from app.models import Conversation, Message, Profile, User
+from app.models import Conversation, Message, Order, OrderItem, Profile, Restaurant, User
 
 router = APIRouter(prefix="/api")
 
@@ -28,7 +28,8 @@ class ChatIn(BaseModel):
 def _load(user_id: uuid.UUID, conversation_id: Optional[uuid.UUID], first_message: str) -> tuple[uuid.UUID, dict, list[dict]]:
     with Session(engine) as s:
         p = s.get(Profile, user_id)
-        profile = {"diet": p.diet, "allergens": list(p.allergens), "city": p.city, "budget": p.budget}
+        profile = {"diet": p.diet, "allergens": list(p.allergens), "city": p.city, "budget": p.budget,
+                   "recent_orders": _recent_orders(s, user_id)}
         if conversation_id is None:
             conv = Conversation(user_id=user_id, title=first_message[:80])
             s.add(conv)
@@ -39,6 +40,19 @@ def _load(user_id: uuid.UUID, conversation_id: Optional[uuid.UUID], first_messag
             raise HTTPException(404, "conversation not found")
         rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
         return conv.id, profile, [r.content for r in rows]
+
+
+def _recent_orders(s: Session, user_id: uuid.UUID, n: int = 5) -> list[str]:
+    """Short summaries of the user's last orders, for "the usual?" (G2)."""
+    orders = s.exec(select(Order).where(Order.user_id == user_id, Order.cancelled_at.is_(None))
+                    .order_by(Order.placed_at.desc()).limit(n)).all()
+    out = []
+    for o in orders:
+        items = s.exec(select(OrderItem).where(OrderItem.order_id == o.id)).all()
+        rest = s.get(Restaurant, o.restaurant_id)
+        out.append(f"{o.placed_at:%d %b}: {rest.name} [{rest.id}] — "
+                   + ", ".join(f"{i.quantity} × {i.name} [{i.dish_id}]" for i in items) + f" (₹{o.total})")
+    return out
 
 
 def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
@@ -93,3 +107,29 @@ def track(order_id: Optional[str] = None, user: User = Depends(current_user), s:
         return commerce.track_order(s, user.id, order_id)
     except CommerceError as e:
         raise HTTPException(404, e.as_dict())
+
+
+@router.get("/orders/{order_id}/events")
+async def order_events(order_id: str, user: User = Depends(current_user)):
+    """SSE: the order now, then again on every status change, until it is delivered or cancelled (G3)."""
+    def snapshot() -> OrderResult:
+        with Session(engine) as s:
+            return commerce.track_order(s, user.id, order_id)
+
+    try:
+        first = await anyio.to_thread.run_sync(snapshot)
+    except CommerceError as e:
+        raise HTTPException(404, e.as_dict())
+
+    async def stream():
+        order, last = first, None
+        while True:
+            if order.status != last:
+                yield _sse({"type": "order", "order": order.model_dump(mode="json")})
+                last = order.status
+            if order.status in ("DELIVERED", "CANCELLED"):
+                return
+            await anyio.sleep(2)
+            order = await anyio.to_thread.run_sync(snapshot)
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

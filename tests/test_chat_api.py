@@ -1,5 +1,6 @@
 """Chat-adjacent endpoints that need no LLM: cart panel, tracking, conversation access."""
 
+import json
 import uuid
 
 from tests.helpers import auth
@@ -26,3 +27,20 @@ def test_unknown_conversation_is_404(client, eval_user):
 
 def test_chat_requires_auth(client):
     assert client.post("/api/chat", json={"message": "hi"}).status_code == 401
+
+
+def _mcp(client, tok, tool, **args):
+    r = client.post("/mcp", headers={**auth(tok), "Accept": "application/json, text/event-stream"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+    return r.json()["result"]["structuredContent"]
+
+
+def test_order_events_stream_ends_at_terminal_status(client, eval_user):
+    tok = eval_user(diet="veg", city="Bengaluru")
+    _mcp(client, tok, "add_to_cart", dish_id="D1815")
+    order = _mcp(client, tok, "place_order", confirmation_id=_mcp(client, tok, "preview_order")["confirmation_id"])
+    _mcp(client, tok, "cancel_order", order_id=order["order_id"])
+    r = client.get(f"/api/orders/{order['order_id']}/events", headers=auth(tok))
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    assert [e["order"]["status"] for e in events] == ["CANCELLED"]
+    assert client.get(f"/api/orders/{order['order_id']}/events", headers=auth(eval_user())).status_code == 404
