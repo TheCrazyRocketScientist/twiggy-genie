@@ -53,6 +53,9 @@ class SpeakIn(BaseModel):
 async def speak(body: SpeakIn, user: User = Depends(current_user)):
     _limit(user.id)
     try:
-        return Response(await voice.speak(body.text), media_type="audio/wav")
+        script, how = await voice.speech_script(body.text)
+        audio = await voice.synthesize(script)
     except voice.VoiceError as e:
         raise HTTPException(502, str(e))
+    p = "" if how["p"] is None else f"{how['p']:.3f}"
+    return Response(audio, media_type="audio/wav", headers={"X-Speech-Source": how["source"], "X-Faithful-P": p})

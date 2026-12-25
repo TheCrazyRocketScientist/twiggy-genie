@@ -4,6 +4,7 @@ confirmation gate as a typed one."""
 
 import base64
 import re
+from collections import Counter
 
 import httpx
 
@@ -40,13 +41,20 @@ SPOKEN = [
     (r"[*_#`>|\"“”]|\[[A-Z]\d+\]", ""),                     # markdown, quotes, dish ids
     (r"\bETA\s*[:~]?\s*~?", "arriving in about "),
     (r"~\s*", "about "),
-    (r"₹\s?(\d[\d,]*)", r"\1 rupees"),
+    (r"⭐\s?(\d(?:\.\d)?)", r"rated \1"),
+    (r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]", ""),                # other emoji
+    (r"(\d)\s*[–-]\s*(\d)", r"\1 to \2"),                              # ranges: 36–48 min
+    (r"₹\s?(\d(?:[\d,]*\d)?)", r"\1 rupees"),
+    (r"×\s?(\d+)", r"quantity \1"),
+    (r"\s*→\s*", " to "),
+    (r"\s*·\s*", ", "),
     (r"\b(\d+)\s*mins?\b", r"\1 minutes"),
     (r"\b(\d+)\s*km\b", r"\1 kilometres"),
     (r"\b(\d+)\s*[×x]\s+", r"\1 "),
     (r"\bspice (\d)", r"spice level \1"),
     (r"\be\.g\.", "for example"),
     (r"\s*&\s*", " and "),
+    (r":?\s*\n\s*(?:[-•]|\d+[.)])\s+", ". "),                         # list bullets -> one sentence each
     (r"\s*[—–]\s*|\s+-\s+|\s*;\s*", ", "),
     (r"\s*\(([^)]*)\)", r", \1,"),
     (r"\s*\n+\s*", ". "),                                        # one item per line -> one sentence each
@@ -63,9 +71,69 @@ def for_speech(text: str) -> str:
     return text.strip(" ,")
 
 
-async def speak(text: str) -> bytes:
-    """WAV audio of the reply; Hindi voice settings for Hinglish replies, Indian English otherwise."""
-    text = for_speech(text)[:900]
+# Optional model rewrite for the ear, checked before use. An LLM phrases replies more naturally than the rules
+# above, but in a test it also dropped "85" from "Sweet Corner 85". So the rewrite is used only if Sarvam Prism
+# (a decision model: one probability, no generated text) judges it faithful to the text on screen; on a low
+# score, a timeout or any error, the deterministic for_speech version is spoken. Names, numbers and prices heard
+# must match the preview the user is about to say yes to.
+REWRITE_PROMPT = (
+    "Rewrite the text so a text-to-speech voice can read it aloud naturally. Expand symbols and abbreviations "
+    "(rupee sign -> rupees, ~ -> about, ETA -> arriving in, min -> minutes) and turn lists into short spoken "
+    "sentences, with a comma between details and a full stop after each item so the voice pauses. Keep every "
+    "number as digits (the voice reads them). Never write punctuation or symbol names (no 'dash', 'slash', "
+    "'tilde', 'exclamation mark'). Keep every name, "
+    "number, price, quantity and the language mix exactly; do not add, drop or change information. Output only "
+    "the rewritten text.")
+FAITHFUL_QUESTION = {"faithful": {"type": "noul", "instructions": (
+    "screen_text is what the user sees. Does spoken_text state every restaurant and dish name, quantity, price, "
+    "total, time and address exactly as screen_text does (numbers may be in words or in Hindi), with nothing "
+    "missing, added or changed?")}}
+FAITHFUL_MIN = 0.9
+
+
+async def _llm_rewrite(http: httpx.AsyncClient, text: str) -> str:
+    r = await http.post(f"{API}/v1/chat/completions", headers={"api-subscription-key": SARVAM_API_KEY}, json={
+        "model": "sarvam-105b-conversations", "temperature": 0.2, "max_tokens": 400,
+        "messages": [{"role": "system", "content": REWRITE_PROMPT}, {"role": "user", "content": text}]})
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"].strip()
+
+
+async def _faithful_p(http: httpx.AsyncClient, screen: str, spoken: str) -> float:
+    r = await http.post(f"{API}/v2/systemone", headers={"api-subscription-key": SARVAM_API_KEY}, json={
+        "model": "sarvam-prism", "state": {"screen_text": screen, "spoken_text": spoken},
+        "questions": FAITHFUL_QUESTION})
+    r.raise_for_status()
+    return float(r.json()["answers"]["faithful"]["noul"])
+
+
+def _numbers(text: str) -> Counter:
+    return Counter(re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")))
+
+
+def numbers_kept(rules: str, candidate: str) -> bool:
+    """Every number in the reply (price, quantity, minutes, restaurant number) is still in the rewrite. Prism
+    missed 3 of 27 rewrites with a whole dish dropped (2 of them previews); this catches those in code."""
+    return not (_numbers(rules) - _numbers(candidate))
+
+
+async def speech_script(text: str) -> tuple[str, dict]:
+    """What to say for `text`, and how it was chosen: {"source": "model"|"rules", "p": float|None}."""
+    screen = re.sub(r"[*_#`>|]|\[[A-Z]\d+\]", "", text).strip()[:1500]
+    rules = for_speech(text)[:900]
+    try:
+        async with httpx.AsyncClient(timeout=4) as http:
+            candidate = for_speech(await _llm_rewrite(http, screen))[:900]
+            if not numbers_kept(rules, candidate):
+                return rules, {"source": "rules", "p": None, "reason": "numbers changed"}
+            p = await _faithful_p(http, screen, candidate)
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+        return rules, {"source": "rules", "p": None}
+    return (candidate, {"source": "model", "p": p}) if p >= FAITHFUL_MIN else (rules, {"source": "rules", "p": p})
+
+
+async def synthesize(text: str) -> bytes:
+    """WAV audio; Hindi voice settings for Hinglish, Indian English otherwise."""
     lang = "hi-IN" if HINGLISH.search(text) else "en-IN"
     async with httpx.AsyncClient(timeout=30) as http:
         r = await http.post(f"{API}/text-to-speech", headers={"api-subscription-key": SARVAM_API_KEY}, json={

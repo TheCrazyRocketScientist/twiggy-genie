@@ -69,7 +69,13 @@ The browser records audio; `/api/voice/transcribe` sends it to Sarvam (`saaras:v
 transcript is sent through `/api/chat` like typed text, so a spoken "yes" meets the same gate. `translit` is
 deliberate: Hinglish comes back in Latin script ("haan, order kar do"), which the gate's yes-words expect; a
 Devanagari transcript would be refused (safe, but frustrating). A mis-heard request fails the strict yes check
-rather than passing it. Replies to spoken turns are rewritten for the ear by a deterministic `voice.for_speech` (symbols, abbreviations, line layout; no extra model call) and read with Sarvam TTS (`bulbul:v4-flash`). Without
+rather than passing it. Replies to spoken turns are rewritten for the ear, then read with Sarvam TTS (`bulbul:v4-flash`). The rewrite
+follows the same principle as the order gate: a model may generate, code decides. `voice.speech_script` asks a
+Sarvam LLM for a natural rewrite, then accepts it only if (1) every number on screen is still in it
+(`numbers_kept`, code) and (2) Sarvam Prism, a decision model that returns a probability rather than text, puts
+"faithful to the screen text" at >= 0.9. Otherwise, or on any error or a 4 s timeout, the deterministic
+`for_speech` version is spoken. Adds ~0.4 s. Prism alone missed dropped dishes in 3 of 27 cases, which is why the
+code check exists ([results](evals/results_speech_check.md)). Without
 `SARVAM_API_KEY` the page uses the browser's speech APIs.
 
 ### Why the confirmation id lives in code
