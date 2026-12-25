@@ -23,3 +23,6 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 ORDER_STAGE_SECONDS = int(os.environ.get("ORDER_STAGE_SECONDS", "45"))
 # Public URL of this deployment (used as the issuer in MCP auth metadata).
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000")
+# Genie's model on OpenRouter (dated id so behaviour doesn't change underneath us) and the MCP endpoint it calls.
+GENIE_MODEL = os.environ.get("GENIE_MODEL", "deepseek/deepseek-v4.1-flash-1214")
+MCP_URL = os.environ.get("MCP_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}/mcp")

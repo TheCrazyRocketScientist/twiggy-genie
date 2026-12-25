@@ -1,0 +1,95 @@
+"""Genie chat over SSE, plus the read endpoints the web UI polls (cart panel, order tracking)."""
+
+import json
+import uuid
+from typing import Optional
+
+import anyio.to_thread
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
+
+from app import commerce
+from app.agent import run_turn
+from app.auth import bearer_token, current_user
+from app.commerce_types import CartView, CommerceError, OrderResult
+from app.db import engine, get_session
+from app.models import Conversation, Message, Profile, User
+
+router = APIRouter(prefix="/api")
+
+
+class ChatIn(BaseModel):
+    conversation_id: Optional[uuid.UUID] = None
+    message: str = Field(min_length=1, max_length=2000)
+
+
+def _load(user_id: uuid.UUID, conversation_id: Optional[uuid.UUID], first_message: str) -> tuple[uuid.UUID, dict, list[dict]]:
+    with Session(engine) as s:
+        p = s.get(Profile, user_id)
+        profile = {"diet": p.diet, "allergens": list(p.allergens), "city": p.city, "budget": p.budget}
+        if conversation_id is None:
+            conv = Conversation(user_id=user_id, title=first_message[:80])
+            s.add(conv)
+            s.commit()
+            return conv.id, profile, []
+        conv = s.get(Conversation, conversation_id)
+        if conv is None or conv.user_id != user_id:
+            raise HTTPException(404, "conversation not found")
+        rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
+        return conv.id, profile, [r.content for r in rows]
+
+
+def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
+    with Session(engine) as s:
+        s.add_all(Message(conversation_id=conversation_id, role=m["role"], content=m) for m in new)
+        s.commit()
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, default=str)}\n\n"
+
+
+@router.post("/chat")
+async def chat(body: ChatIn, user: User = Depends(current_user), token: str = Depends(bearer_token)):
+    conv_id, profile, history = await anyio.to_thread.run_sync(_load, user.id, body.conversation_id, body.message)
+
+    async def stream():
+        yield _sse({"type": "conversation", "id": str(conv_id)})
+        messages = list(history)
+        try:
+            async for event in run_turn(token, profile, messages, body.message):
+                yield _sse(event)
+            new = messages[len(history):]
+        except Exception:
+            # Keep the stored history valid for the next turn: drop half-finished tool calls.
+            new = [{"role": "user", "content": body.message},
+                   {"role": "assistant", "content": "Sorry, something went wrong on my side. Please try again."}]
+            yield _sse({"type": "error", "message": new[1]["content"]})
+        await anyio.to_thread.run_sync(_save, conv_id, new)
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/conversations/{conversation_id}")
+def conversation(conversation_id: uuid.UUID, user: User = Depends(current_user), s: Session = Depends(get_session)):
+    """The stored messages, for re-rendering a chat after a page reload."""
+    conv = s.get(Conversation, conversation_id)
+    if conv is None or conv.user_id != user.id:
+        raise HTTPException(404, "conversation not found")
+    rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
+    return {"id": conv.id, "title": conv.title, "messages": [r.content for r in rows]}
+
+
+@router.get("/cart", response_model=CartView)
+def cart(user: User = Depends(current_user), s: Session = Depends(get_session)):
+    return commerce.view_cart(s, user.id)
+
+
+@router.get("/orders/track", response_model=OrderResult)
+def track(order_id: Optional[str] = None, user: User = Depends(current_user), s: Session = Depends(get_session)):
+    try:
+        return commerce.track_order(s, user.id, order_id)
+    except CommerceError as e:
+        raise HTTPException(404, e.as_dict())
