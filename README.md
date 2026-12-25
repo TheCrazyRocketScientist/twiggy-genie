@@ -181,7 +181,7 @@ open http://localhost:8000
 | `ORDER_STAGE_SECONDS` | Simulated seconds per order stage (default 45) |
 | `MCP_URL` | Where Genie reaches the MCP server (default `http://127.0.0.1:$PORT/mcp`) |
 
-**Tests:** 105 tests, run against a real Postgres: `uv run pytest`. Set `TEST_DATABASE_URL` in `.env` (e.g. a
+**Tests:** 113 tests, run against a real Postgres: `uv run pytest`. Set `TEST_DATABASE_URL` in `.env` (e.g. a
 Neon branch) to keep test users out of the main database; users created by tests are deleted afterwards.
 The tests need no LLM or API key; the agent is covered by the evals.
 

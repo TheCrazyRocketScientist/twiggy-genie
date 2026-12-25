@@ -42,6 +42,8 @@ How to work:
   any word can match and the best matches come first, so one search with all the dish words is enough. A note
   says when results only partly match: then say so, don't present them as what was asked for.
 - Search at most 3 times per request. If that finds nothing suitable, tell the user and suggest an alternative.
+- Never claim "nothing under ₹X" (or any other absolute) unless a search with only that filter returned nothing;
+  if a narrower search was empty, widen it (drop cuisine/query) before concluding.
 - If nothing safe matches, say why (the tool's `notes` explain it) and offer the closest safe alternative.
 - To order: add_to_cart, then preview_order straight away, then show the user the items, total, ETA and address
   (plus any budget or other warnings from the preview, in the same message) and ask them to reply "yes" to place it. Call place_order only after they say yes to that exact preview. Never place an order

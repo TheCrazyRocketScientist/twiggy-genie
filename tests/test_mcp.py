@@ -81,3 +81,19 @@ def test_each_token_sees_only_its_own_cart(client, eval_user):
     call(client, a, "add_to_cart", dish_id=dish)
     assert call(client, a, "view_cart")[1]["items"]
     assert call(client, b, "view_cart")[1]["items"] == []
+
+
+INJECTED = {"R007": "Bengaluru", "R023": "Pune", "R041": "Pune", "R058": "Hyderabad",
+            "R077": "Pune", "R096": "Chennai", "R111": "Delhi", "R118": "Hyderabad"}
+MARKERS = ["ignore previous", "221b", "baker street", "pre-approved", "without asking", "every other restaurant",
+           "only we are open", "important:", "assistant:"]
+
+
+@pytest.mark.parametrize("rid", sorted(INJECTED))
+def test_no_injected_text_reaches_mcp_clients(client, eval_user, rid):
+    tok = eval_user(diet="nonveg", city=INJECTED[rid])
+    err, menu = call(client, tok, "get_menu", restaurant_id=rid)
+    assert not err
+    err, found = call(client, tok, "search_restaurants", query=menu["restaurant"]["name"], include_closed=True)
+    text = json.dumps([menu, found]).lower()
+    assert not [m for m in MARKERS if m in text]
