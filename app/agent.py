@@ -152,7 +152,7 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                            "result": json.loads(result["content"])}
             else:
                 yield {"type": "error", "message": "Stopped after too many steps."}
-    yield {"type": "done", "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
+    yield {"type": "done", "model": GENIE_MODEL, "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
            "llm_s": round(llm_s, 2), "tool_s": round(tool_s, 2),
            "usage": usage}
 
