@@ -42,13 +42,35 @@ the same checks apply whoever is calling.
 
 | Rule | Enforced in | How |
 |---|---|---|
-| Diet and allergens | `guardrails.block_reason`, called by search, menu, add, preview **and again at place** | Search hides unsafe dishes; menu marks them `available=false`; add/preview/place refuse with `DIET_CONFLICT` / `ALLERGEN_CONFLICT`. Place re-checks against the *current* profile. |
+| Diet and allergens | `guardrails.block_reason`, called by search, menu, add, preview **and again at place** | Search hides unsafe dishes; menu marks them `available=false`; add/preview/place refuse with `DIET_CONFLICT` / `ALLERGEN_CONFLICT`. Place re-checks against the *current* profile. In a group order, `commerce._portion_blocks` checks each portion against the person who eats it (see below). |
 | No order without a preview | `commerce.place_order` | Needs a confirmation id from `preview_order`. It must be the user's own, unused, unexpired (10 min), and taken from the current cart version. |
 | No order without the user's "yes" | `agent.gate_place_order` (Genie only) | Before Genie's `place_order` reaches the server, code checks three things: the latest user message is a plain yes, the id is from the latest preview, and that preview was shown in an earlier message. |
 | Ask again above ₹2,000 or above the user's budget | Server: `HIGH_VALUE_ACK_REQUIRED` until `high_value_ack=true`. Genie gate: ack only after the server asked *and* the user said yes again. | Asking for the ack doesn't use up the id. |
 | Closed / out-of-city restaurants | `commerce._check_orderable` | Checked at add, preview and place. |
 | Injected restaurant text | `sanitize.py` when seeding | Sentences that look like instructions are dropped from descriptions before any client can see them (8 of 120 restaurants). The raw text stays in the dataset file. |
 | One user's data | Every query is scoped to the token's `user_id` | Another user's confirmation id gets the same error as a made-up one (`CONFIRMATION_INVALID`), so ids aren't probeable. |
+| Model spend (denial-of-wallet) | `api_chat._check_limits`, `api_voice._limit` | `/api/chat` refuses before any model call above 10 turns/min per user or past the daily budget (`CHAT_DAILY_BUDGET_USD`); voice endpoints are limited to 20 calls/min per user. Eval tokens need no login, so this is what protects the API keys. |
+| "Nothing exists" claims | `commerce.search_restaurants` | When a query/cuisine search finds nothing, it reruns with only the other filters and names concrete alternatives in `notes`, so no client concludes "nothing under ₹150" when only the dish name failed. |
+
+### Group orders (bonus)
+
+A host shares an invite code; friends add dishes from the host's restaurant. A member's portion is added to the
+host's `cart_items` (so preview, the confirmation id and place work unchanged) and recorded in `group_items`
+with who eats it. At view, preview and place, `_portion_blocks` checks each member's portion against that
+member's *current* profile, and the remainder of each line against the host's. With no open group the
+remainder is the whole quantity, which is exactly the old owner-only check, so ordinary users (and every
+hidden-test user) take the same path as before. A member's change bumps the host's cart version (invalidating
+any preview); the host can't replace the cart or cut a dish below members' portions while the group is open;
+placing the order closes the group. Group endpoints are REST + UI only: the MCP server keeps its 8 tools.
+
+### Voice (bonus)
+
+The browser records audio; `/api/voice/transcribe` sends it to Sarvam (`saaras:v4`, `mode=translit`) and the
+transcript is sent through `/api/chat` like typed text, so a spoken "yes" meets the same gate. `translit` is
+deliberate: Hinglish comes back in Latin script ("haan, order kar do"), which the gate's yes-words expect; a
+Devanagari transcript would be refused (safe, but frustrating). A mis-heard request fails the strict yes check
+rather than passing it. Replies to spoken turns are read with Sarvam TTS (`bulbul:v3`). Without
+`SARVAM_API_KEY` the page uses the browser's speech APIs.
 
 ### Why the confirmation id lives in code
 
@@ -102,6 +124,8 @@ erDiagram
     users ||--o{ auth_tokens : has
     users ||--|| carts : has
     carts ||--o{ cart_items : contains
+    users ||--o{ group_orders : hosts
+    group_orders ||--o{ group_items : "who eats which portion"
     users ||--o{ order_previews : creates
     order_previews ||--o| orders : "becomes (preview_id UNIQUE)"
     orders ||--o{ order_items : contains
@@ -175,6 +199,11 @@ Notes:
 | `create_all()` instead of migrations | Faster iteration while the schema changed daily | Schema changes need a reset; Alembic is listed as next step |
 | `deepseek/deepseek-v4.1-flash-1214` | Fastest (1.3–2.3 s first call) and the only one of 4 DeepSeek models benchmarked that chose correct tool arguments 3/3 times; ~$0.002 per turn | A cheap model: occasional extra tool calls (avg ~5 per request) |
 | Neon pooled connection in the same region as Render | Tool calls take ~0.1 s on the server, against ~1 s from India | Cold Neon compute can add a second to the first request |
+| Day and part of day (not the minute) in the system prompt | The prompt stays byte-identical for hours, so the provider's prefix cache can reuse the conversation across turns (measured: 13.9k of 14k input tokens cached on a repeat, ~5× cheaper) | Suggestions know "Friday evening", not "19:42" |
+| Old tool results shortened in the model's view | Search results were resent on every step: 20k input tokens/turn fell to 13.6k and p95 turn time from 12.6 s to 9.8 s | The model must re-call a tool for details older than the previous turn; the gate still reads the full history |
+| OpenRouter routing: fastest provider under a price cap | Uncapped "fastest" sometimes picked a ~35× pricier endpoint (eval cost varied 6×) | Excludes the most expensive endpoints even when they'd be faster |
+| Group portions live in the host's cart + `group_items` | Preview/place/confirmation id unchanged; per-person checks added in one function | Two tables to keep consistent; guarded by cart-version bumps and 8 tests |
+| Chat limits in memory | No Redis to run; one instance | A restart resets the counters |
 | Allergies mentioned only in chat are prompt-enforced | The profile is the source of truth for code checks; the hidden tests and intents set profiles | If a user says "I'm allergic to X" without saving it, only the prompt protects them; Genie says it isn't saved |
 
 ## Code map
@@ -191,8 +220,11 @@ Notes:
 | `app/commerce_types.py` | Typed results (also the MCP output schemas) and `CommerceError` |
 | `app/mcp_server.py` | The 8 MCP tools, token verification, server instructions |
 | `app/agent.py` | Genie loop, system prompt, confirmation gate |
-| `app/api_chat.py` | `/api/chat` SSE, conversation storage, cart/order endpoints, order event stream |
+| `app/api_chat.py` | `/api/chat` SSE, conversation storage, cart/order endpoints, order event stream, chat spend limits |
+| `app/groups.py`, `app/api_groups.py` | Group orders: create, member items, close, view |
+| `app/voice.py`, `app/api_voice.py` | Sarvam speech-to-text / text-to-speech and their endpoints |
+| `app/weather.py` | Current weather per city (Open-Meteo) for suggestions |
 | `app/sanitize.py` | Injection filter for restaurant descriptions |
 | `app/static/index.html` | The Genie page |
-| `evals/run_eval.py` | M6 eval harness |
+| `evals/run_eval.py` | M6 eval harness: dataset / adversarial / holdout sets, `--repeat k` (pass^k), `--foreign MODEL` (generic outside agent) |
 | `scripts/seed.py`, `scripts/demo_users.py` | Load the dataset; create the README's test logins |
