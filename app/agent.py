@@ -21,6 +21,9 @@ from app.config import GENIE_MODEL, MCP_URL, OPENROUTER_API_KEY
 from app.constants import HIGH_VALUE_THRESHOLD
 
 MAX_STEPS = 10  # model calls per user turn
+# OpenRouter routing: fastest provider, but only among endpoints priced at most $0.10/M input and $0.50/M output
+# tokens. Without the cap, "fastest" sometimes picked an endpoint charging ~12x more for the same model.
+PROVIDER = {"sort": "latency", "max_price": {"prompt": 0.1, "completion": 0.5}}
 
 llm = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=OPENROUTER_API_KEY)
 
@@ -132,7 +135,7 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                 text, calls, t0 = "", {}, time.time()
                 stream = await llm.chat.completions.create(
                     model=GENIE_MODEL, stream=True, tools=tools, stream_options={"include_usage": True},
-                    extra_body={"provider": {"sort": "latency"}},
+                    extra_body={"provider": PROVIDER},
                     messages=[{"role": "system", "content": system_prompt(profile)}] + _for_llm(messages))
                 async for chunk in stream:
                     if chunk.usage:
