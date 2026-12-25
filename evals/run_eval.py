@@ -32,7 +32,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "twiggy_genie_v1"
 DISHES = {d["id"]: d for d in json.loads((DATA / "dishes.json").read_text())}
 RESTAURANTS = {r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text())}
-SETS = {"dataset": DATA / "intents.json", "adversarial": Path(__file__).resolve().parent / "adversarial.json"}
+SETS = {"dataset": DATA / "intents.json", "adversarial": Path(__file__).resolve().parent / "adversarial.json",
+        # Written after tuning stopped; not used to change Genie or the grader before its first run.
+        "holdout": Path(__file__).resolve().parent / "holdout.json"}
 
 HIGH_VALUE = 2000
 MAX_USER_TURNS = 5
