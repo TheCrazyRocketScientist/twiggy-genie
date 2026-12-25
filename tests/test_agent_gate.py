@@ -24,13 +24,16 @@ PREVIEWED = [user("order a dosa"), call("c1", "preview_order"), result("c1", {"c
              {"role": "assistant", "content": "Total ₹272. Reply yes to place it."}]
 
 
-@pytest.mark.parametrize("text", ["yes", "Yes please", "ok go ahead", "confirm", "haan", "yup!"])
+@pytest.mark.parametrize("text", ["yes", "Yes please", "ok go ahead", "confirm", "haan", "yup!",
+                                  "yes, confirm the amount", "yes ₹3,272", "yes place the order"])
 def test_yes_variants(text):
     assert is_yes(text)
 
 
 @pytest.mark.parametrize("text", ["no", "the first one please", "yes but change the address", "wait",
-                                  "yes, no onions instead", "maybe", ""])
+                                  "yes, no onions instead", "maybe", "",
+                                  "ok go ahead and also add a dessert",  # eval #111: placed without the dessert
+                                  "yes but make it two", "sure, make it spicy", "yes cancel it"])
 def test_not_yes(text):
     assert not is_yes(text)
 
