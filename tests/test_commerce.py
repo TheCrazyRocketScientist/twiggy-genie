@@ -298,6 +298,32 @@ def test_idempotency_key_returns_same_order(db, user):
     assert first.order_id == again.order_id
 
 
+def test_idempotency_key_reused_for_a_new_preview_is_refused(db, user):
+    uid = blr_user(user)
+    first = c.place_order(db, uid, cart_and_preview(db, uid).confirmation_id, idempotency_key="order")
+    e = expect(db, "IDEMPOTENCY_KEY_REUSED", c.place_order, uid, cart_and_preview(db, uid).confirmation_id,
+               idempotency_key="order")
+    assert first.order_id in e.message
+
+
+def test_empty_idempotency_key_means_no_key(db, user):
+    uid = blr_user(user)  # "" used to be stored, so the unique key blocked every later order
+    a = c.place_order(db, uid, cart_and_preview(db, uid).confirmation_id, idempotency_key="")
+    b = c.place_order(db, uid, cart_and_preview(db, uid).confirmation_id, idempotency_key="")
+    assert a.order_id != b.order_id
+
+
+def test_removing_a_dish_from_another_restaurant_keeps_the_cart_restaurant(db, user):
+    uid = blr_user(user)
+    mine = find_dish("Bengaluru", **SAFE_BLR)
+    other = find_dish("Bengaluru", **SAFE_BLR, restaurant_not=mine["restaurant_id"])
+    c.add_to_cart(db, uid, mine["id"])
+    assert c.add_to_cart(db, uid, other["id"], 0, set_quantity=True).restaurant_id == mine["restaurant_id"]
+    mine2 = next(d for d in DISHES if d["restaurant_id"] == mine["restaurant_id"] and d["id"] != mine["id"]
+                 and d["veg_type"] == "veg" and "peanut" not in d["allergens"])
+    assert len(c.add_to_cart(db, uid, mine2["id"]).items) == 2  # no CART_RESTAURANT_CONFLICT
+
+
 def test_concurrent_place_creates_exactly_one_order(user):
     with Session(engine) as s:
         uid = blr_user(user)

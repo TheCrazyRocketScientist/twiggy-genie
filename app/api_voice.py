@@ -2,6 +2,7 @@
 
 import uuid
 from collections import deque
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -9,17 +10,24 @@ from pydantic import BaseModel, Field
 
 from app import voice
 from app.auth import current_user, per_minute_limit
+from app.config import VOICE_DAILY_CALLS
 from app.models import User
 
 router = APIRouter(prefix="/api/voice")
 CALLS_PER_MINUTE = 20
 _calls: dict[uuid.UUID, deque] = {}
+_today = {"day": date.today(), "calls": 0}  # voice calls so far today, all users
 
 
 def _limit(user_id: uuid.UUID) -> None:
     if not voice.enabled():
         raise HTTPException(503, "Server voice is not configured; the browser's speech features are used instead.")
+    if _today["day"] != date.today():
+        _today.update(day=date.today(), calls=0)
+    if _today["calls"] >= VOICE_DAILY_CALLS:
+        raise HTTPException(429, "Server voice has reached today's limit; the browser's speech is used instead.")
     per_minute_limit(_calls, user_id, CALLS_PER_MINUTE, "Too many voice requests; please wait a moment.")
+    _today["calls"] += 1
 
 
 @router.get("/config")

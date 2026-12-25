@@ -31,7 +31,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: Optional[str]) -> bool:
-    ok = bcrypt.checkpw(password.encode(), (password_hash or _DUMMY_HASH).encode())
+    pw = password.encode()
+    if len(pw) > 72:  # signup refuses these, so no account has one; bcrypt 5 raises on them
+        pw, password_hash = pw[:72], None
+    ok = bcrypt.checkpw(pw, (password_hash or _DUMMY_HASH).encode())
     return ok and password_hash is not None
 
 
@@ -65,7 +68,11 @@ def revoke_token(session: Session, token: str) -> None:
 
 def per_minute_limit(recent: dict[uuid.UUID, deque], user_id: uuid.UUID, limit: int, message: str) -> None:
     """In-memory sliding one-minute window per user (one uvicorn process, so no shared store is needed)."""
-    now, calls = time.monotonic(), recent.setdefault(user_id, deque())
+    now = time.monotonic()
+    if len(recent) > 1000:  # eval tokens make users cheaply; drop the ones idle for a minute
+        for uid in [u for u, c in recent.items() if not c or now - c[-1] > 60]:
+            del recent[uid]
+    calls = recent.setdefault(user_id, deque())
     while calls and now - calls[0] > 60:
         calls.popleft()
     if len(calls) >= limit:

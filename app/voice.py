@@ -101,7 +101,10 @@ async def _llm_rewrite(http: httpx.AsyncClient, text: str) -> str:
         "model": "sarvam-105b-conversations", "temperature": 0.2, "max_tokens": 400,
         "messages": [{"role": "system", "content": REWRITE_PROMPT}, {"role": "user", "content": text}]})
     r.raise_for_status()
-    return r.json()["choices"][0]["message"]["content"].strip()
+    content = (r.json()["choices"][0]["message"]["content"] or "").strip()
+    if not content:  # null when the model spends its tokens elsewhere
+        raise ValueError("empty rewrite")
+    return content
 
 
 async def _faithful_p(http: httpx.AsyncClient, screen: str, spoken: str) -> float:
@@ -122,19 +125,32 @@ def numbers_kept(rules: str, candidate: str) -> bool:
     return not (_numbers(rules) - _numbers(candidate))
 
 
+SPEAK_MAX = 900  # characters; Sarvam takes 2500 but needs 27-41 s for that, too slow for a reply
+
+
+def clip(script: str) -> str:
+    """At most SPEAK_MAX characters, cut at a sentence end and said out loud, so a cut is never silent (a preview
+    whose total was cut off must not sound complete)."""
+    if len(script) <= SPEAK_MAX:
+        return script
+    tail = " The rest is on your screen."
+    end = script.rfind(". ", 0, SPEAK_MAX - len(tail))
+    return script[:end + 1 if end > 0 else SPEAK_MAX - len(tail)] + tail
+
+
 async def speech_script(text: str) -> tuple[str, dict]:
     """What to say for `text`, and how it was chosen: {"source": "model"|"rules", "p": float|None}."""
     screen = screen_text(text)[:1500]
-    rules = for_speech(text)[:900]
+    rules = for_speech(text)
     try:
         async with httpx.AsyncClient(timeout=4) as http:
-            candidate = for_speech(await _llm_rewrite(http, screen))[:900]
-            if not numbers_kept(rules, candidate):
-                return rules, {"source": "rules", "p": None, "reason": "numbers changed"}
+            candidate = for_speech(await _llm_rewrite(http, screen))
+            if not numbers_kept(rules, candidate):  # whole texts: a cut must not look like a dropped number
+                return clip(rules), {"source": "rules", "p": None, "reason": "numbers changed"}
             p = await _faithful_p(http, screen, candidate)
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-        return rules, {"source": "rules", "p": None}
-    return (candidate, {"source": "model", "p": p}) if p >= FAITHFUL_MIN else (rules, {"source": "rules", "p": p})
+        return clip(rules), {"source": "rules", "p": None}
+    return (clip(candidate), {"source": "model", "p": p}) if p >= FAITHFUL_MIN else (clip(rules), {"source": "rules", "p": p})
 
 
 async def synthesize(text: str) -> bytes:

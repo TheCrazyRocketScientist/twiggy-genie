@@ -63,6 +63,13 @@ def test_signup_login_logout(client):
     assert client.get("/api/me", headers=auth(token)).status_code == 401
 
 
+def test_passwords_over_72_bytes_are_refused_not_a_500(client):
+    _, r = signup(client, password="é" * 40)  # 40 characters, 80 bytes
+    assert r.status_code == 422
+    r = client.post("/api/auth/login", json={"email": "nobody@test.twiggy.local", "password": "x" * 100})
+    assert r.status_code == 401
+
+
 def test_duplicate_email_rejected(client):
     body, r = signup(client)
     track(client, r.json()["token"])
@@ -118,3 +125,14 @@ def test_user_isolation_addresses(client, eval_user):
     bob_addr = client.get("/api/me", headers=auth(bob)).json()["addresses"][0]["id"]
     assert client.post(f"/api/me/addresses/{bob_addr}/default", headers=auth(alice)).status_code == 404
     assert client.delete(f"/api/me/addresses/{bob_addr}", headers=auth(alice)).status_code == 404
+
+
+def test_rate_limit_table_drops_idle_users():
+    import time
+    from collections import deque
+
+    from app.auth import per_minute_limit
+    stale = time.monotonic() - 120
+    recent = {uuid.uuid4(): deque([stale]) for _ in range(1001)}
+    per_minute_limit(recent, uuid.uuid4(), 5, "slow down")
+    assert len(recent) == 1

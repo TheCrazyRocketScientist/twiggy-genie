@@ -94,9 +94,16 @@ class AddressIn(BaseModel):
 
 class SignupIn(ProfileFields):
     email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=8, max_length=72)  # bcrypt uses at most 72 bytes
+    password: str = Field(min_length=8, max_length=72)
     name: Optional[str] = Field(default=None, max_length=80)
     address: AddressIn
+
+    @field_validator("password")
+    @classmethod
+    def _password(cls, v: str) -> str:
+        if len(v.encode()) > 72:  # bcrypt's limit is in bytes ("é" is 2); bcrypt 5 raises instead of truncating
+            raise ValueError("password must be at most 72 bytes")
+        return v
 
     @field_validator("email")
     @classmethod

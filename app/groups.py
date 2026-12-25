@@ -29,10 +29,11 @@ def _bump(session: Session, cart) -> None:
 
 def create(session: Session, host_id: uuid.UUID) -> dict:
     """Open the host's current cart to friends (returns the existing open group if there is one)."""
+    cart = _lock_cart(session, host_id)  # before the check: a double-click must not open two groups
     existing = _open_group(session, host_id)
     if existing:
+        session.commit()
         return view(session, host_id, existing.code)
-    cart = _lock_cart(session, host_id)
     if cart.restaurant_id is None:
         raise CommerceError("CART_EMPTY", "Add something from a restaurant first; the group orders from it.")
     group = GroupOrder(code=secrets.token_urlsafe(6), host_user_id=host_id, restaurant_id=cart.restaurant_id)

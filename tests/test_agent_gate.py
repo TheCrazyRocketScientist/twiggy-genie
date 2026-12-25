@@ -20,22 +20,28 @@ def user(text):
     return {"role": "user", "content": text}
 
 
-PREVIEWED = [user("order a dosa"), call("c1", "preview_order"), result("c1", {"confirmation_id": "cnf_A"}),
+PREVIEWED = [user("order a dosa"), call("c1", "preview_order"), result("c1", {"confirmation_id": "cnf_A", "total": 272}),
              {"role": "assistant", "content": "Total ₹272. Reply yes to place it."}]
 
 
 @pytest.mark.parametrize("text", ["yes", "Yes please", "ok go ahead", "confirm", "haan", "yup!",
-                                  "yes, confirm the amount", "yes ₹3,272", "yes place the order"])
+                                  "yes, confirm the amount", "yes ₹3,272", "yes 3272", "yes place the order"])
 def test_yes_variants(text):
-    assert is_yes(text)
+    assert is_yes(text, frozenset({3272}))
 
 
 @pytest.mark.parametrize("text", ["no", "the first one please", "yes but change the address", "wait",
                                   "yes, no onions instead", "maybe", "",
                                   "ok go ahead and also add a dessert",  # eval #111: placed without the dessert
-                                  "yes but make it two", "sure, make it spicy", "yes cancel it"])
+                                  "yes but make it two", "sure, make it spicy", "yes cancel it",
+                                  "yes 2", "haan 2", "yes, 10", "yes ₹3,000"])  # a number other than the total
 def test_not_yes(text):
-    assert not is_yes(text)
+    assert not is_yes(text, frozenset({3272}))
+
+
+def test_gate_accepts_the_previewed_total_only():
+    assert gate_place_order(PREVIEWED + [user("yes ₹272")], {"confirmation_id": "cnf_A"}) is None
+    assert gate_place_order(PREVIEWED + [user("yes 2")], {"confirmation_id": "cnf_A"})
 
 
 def test_allows_yes_to_latest_preview():

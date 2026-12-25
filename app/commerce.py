@@ -388,7 +388,10 @@ def add_to_cart(session: Session, user_id: uuid.UUID, dish_id: str, quantity: in
     session.flush()
 
     remaining = session.exec(select(func.count()).select_from(CartItem).where(CartItem.user_id == user_id)).one()
-    cart.restaurant_id = dish.restaurant_id if remaining else None
+    if not remaining:
+        cart.restaurant_id = None
+    elif not removing:  # removing a dish that was not in the cart must not move the cart to its restaurant
+        cart.restaurant_id = dish.restaurant_id
     cart.version += 1  # invalidates every outstanding preview of this cart
     cart.updated_at = utcnow()
     session.add(cart)
@@ -458,17 +461,25 @@ def _check_orderable(session: Session, user_id: uuid.UUID, restaurant: Restauran
         raise CommerceError(block.code, block.message + suffix, dish_id=d.id)
 
 
-def _existing_order(session: Session, user_id: uuid.UUID, idempotency_key: Optional[str]) -> Optional[Order]:
+def _existing_order(session: Session, user_id: uuid.UUID, idempotency_key: Optional[str],
+                    confirmation_id: str) -> Optional[Order]:
+    """The order an earlier call with this key placed. A key reused for a different preview is an error, not a
+    retry: returning the old order would report a new order as placed when it was not."""
     if not idempotency_key:
         return None
-    return session.exec(select(Order).where(Order.user_id == user_id,
-                                            Order.idempotency_key == idempotency_key)).first()
+    order = session.exec(select(Order).where(Order.user_id == user_id,
+                                             Order.idempotency_key == idempotency_key)).first()
+    if order and order.preview_id != confirmation_id:
+        raise CommerceError("IDEMPOTENCY_KEY_REUSED", f"This idempotency_key was already used for order {order.id}. "
+                            "Use a new key for a new order.")
+    return order
 
 
 def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, high_value_ack: bool = False,
                 idempotency_key: Optional[str] = None) -> OrderResult:
     """Place the previewed order. Never succeeds without a valid, unused, unexpired confirmation id."""
-    existing = _existing_order(session, user_id, idempotency_key)
+    idempotency_key = (idempotency_key or "").strip() or None  # "" from an LLM filling the field means no key
+    existing = _existing_order(session, user_id, idempotency_key, confirmation_id)
     if existing:
         return _order_result(session, existing)
 
@@ -517,7 +528,7 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
         session.commit()
     except IntegrityError:  # a concurrent call with the same idempotency key or preview won the race
         session.rollback()
-        existing = _existing_order(session, user_id, idempotency_key)
+        existing = _existing_order(session, user_id, idempotency_key, confirmation_id)
         if existing:
             return _order_result(session, existing)
         raise CommerceError("CONFIRMATION_USED", "This confirmation id was already used.")

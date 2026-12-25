@@ -263,8 +263,9 @@ open http://localhost:8000
 | `MCP_URL` | Where Genie reaches the MCP server (default `http://127.0.0.1:$PORT/mcp`) |
 | `SARVAM_API_KEY` | Optional: server voice (Sarvam speech-to-text and text-to-speech) |
 | `CHAT_TURNS_PER_MINUTE`, `CHAT_DAILY_BUDGET_USD` | Chat limits against denial-of-wallet (defaults 10 and 1.5) |
+| `VOICE_DAILY_CALLS` | Server voice calls per day, all users together (default 1000) |
 
-**Tests:** 214 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
+**Tests:** 233 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
 Neon branch) to keep test users out of the main database; users created by tests are deleted afterwards.
 The tests need no LLM or API key; the agent is covered by the evals.
 
@@ -288,7 +289,11 @@ above). Then run `uv run python -m scripts.seed` once against the same database,
 - **No migrations yet** (`create_all()`); see TODO.md.
 - **Chat limits are in memory:** 10 turns a minute per user, and a daily model budget
   (`CHAT_DAILY_BUDGET_USD`, default $1.50) against denial-of-wallet, because eval tokens need no login.
-  A restart resets both. The MCP server has no limits; it costs no model money.
+  Spend is counted after every model call, so a client that disconnects mid-turn still counts. Voice has a
+  global daily cap (`VOICE_DAILY_CALLS`) as well as 20 calls a minute per user. Per-user limits alone do not
+  bound spend, because anyone can mint users through `/api/eval/token`, so one client can still use up the
+  day's chat budget for everyone. A restart resets all of these. The MCP server has no limits; it costs no
+  model money.
 - **Group orders:** a member's dietary profile is checked, but delivery goes to the host's address. Members
   can't use Genie inside the group; they use the menu panel.
 - **There's no model fallback.** OpenRouter already fails over between providers of the same model. I didn't

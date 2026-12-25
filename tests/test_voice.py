@@ -44,6 +44,10 @@ def test_voice_endpoints(client, eval_user, monkeypatch):
 
     monkeypatch.setattr(api_voice, "CALLS_PER_MINUTE", 0)
     assert client.post("/api/voice/speak", headers=auth(tok), json={"text": "hi"}).status_code == 429
+    monkeypatch.setattr(api_voice, "CALLS_PER_MINUTE", 20)
+    monkeypatch.setitem(api_voice._today, "calls", api_voice.VOICE_DAILY_CALLS)  # global cap, any user
+    r = client.post("/api/voice/speak", headers=auth(eval_user()), json={"text": "hi"})
+    assert r.status_code == 429 and "today" in r.json()["detail"]
 
 
 def test_tts_language_follows_hinglish():
@@ -86,6 +90,23 @@ def test_model_rewrite_is_used_only_when_judged_faithful(monkeypatch):
     two = "Idli Sambar — ₹184\nMasala Dosa — Sweet Corner 85 — ₹272"
     monkeypatch.setattr(voice, "_llm_rewrite", lambda http, text: asyncio.sleep(0, "Masala Dosa, Sweet Corner 85, 272 rupees."))
     assert asyncio.run(voice.speech_script(two)) == (voice.for_speech(two), {"source": "rules", "p": None, "reason": "numbers changed"})
+
+
+def test_empty_model_rewrite_falls_back_to_rules(monkeypatch):
+    class Reply:  # sarvam-105b can return content: null
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": None}}]}
+
+    async def post(self, *a, **kw): return Reply()
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    assert asyncio.run(voice.speech_script("₹272, ~27 min")) == ("272 rupees, about 27 minutes", {"source": "rules", "p": None})
+
+
+def test_long_replies_are_cut_at_a_sentence_and_say_so():
+    long = " ".join(f"Dish {i} costs {100 + i} rupees." for i in range(60))
+    said = voice.clip(long)
+    assert len(said) <= voice.SPEAK_MAX and said.endswith("rupees. The rest is on your screen.")
+    assert voice.clip("Short.") == "Short."
 
 
 def test_rewrite_fixes_found_by_the_faithfulness_check():

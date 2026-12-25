@@ -9,7 +9,7 @@ import json
 import re
 import time
 from datetime import datetime
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Callable, Optional
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -72,9 +72,12 @@ FILLER = AFFIRMATIVE | {"please", "pls", "go", "ahead", "place", "it", "the", "o
                         "is", "fine", "correct", "right", "now", "thanks", "thank", "you", "amount", "i", "this"}
 
 
-def is_yes(text: str) -> bool:
+def is_yes(text: str, amounts: frozenset[int] = frozenset()) -> bool:
+    """A plain yes. A number counts only if it repeats an amount the user was shown (`amounts`, e.g. the preview
+    total): "yes ₹3,272" confirms, "yes 2" ("make it two") is a change request."""
     words = re.findall(r"[a-z']+|₹?\d[\d,]*", text.lower())
-    return bool(words) and words[0] in AFFIRMATIVE and all(w in FILLER or w.lstrip("₹")[:1].isdigit() for w in words)
+    return bool(words) and words[0] in AFFIRMATIVE and all(
+        w in FILLER or (w.lstrip("₹")[:1].isdigit() and int(w.lstrip("₹").replace(",", "")) in amounts) for w in words)
 
 
 def _calls_by_id(messages: list[dict]) -> dict[str, dict]:
@@ -93,20 +96,22 @@ def gate_place_order(messages: list[dict], args: dict) -> Optional[str]:
     preview, made before that message (so the user saw it); high_value_ack only after the server asked for it
     on this preview and the user said yes again afterwards."""
     last_user = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=None)
-    if last_user is None or not is_yes(messages[last_user]["content"]):
-        return ("The user's latest message is not a plain yes to the preview. If they asked for changes, make them "
-                "and call preview_order again; then ask them to reply yes.")
     calls = _calls_by_id(messages)
-    preview_at, preview_id, ack_asked_at = None, None, None
+    preview_at, preview_id, ack_asked_at, total = None, None, None, None
     for i, m in enumerate(messages):
         if m["role"] != "tool":
             continue
         call = calls.get(m["tool_call_id"], {})
         if call.get("name") == "preview_order" and not m.get("is_error"):
-            preview_at, preview_id, ack_asked_at = i, json.loads(m["content"])["confirmation_id"], None
+            shown = json.loads(m["content"])
+            preview_at, preview_id, ack_asked_at, total = i, shown["confirmation_id"], None, shown.get("total")
         elif (call.get("name") == "place_order" and m.get("is_error")
               and json.loads(m["content"]).get("error") == "HIGH_VALUE_ACK_REQUIRED"):
             ack_asked_at = i
+    amounts = frozenset([total]) if isinstance(total, int) else frozenset()
+    if last_user is None or not is_yes(messages[last_user]["content"], amounts):
+        return ("The user's latest message is not a plain yes to the preview. If they asked for changes, make them "
+                "and call preview_order again; then ask them to reply yes.")
     if preview_id is None or preview_at > last_user:
         return "The user has not seen a preview yet. Call preview_order and show it to them first."
     if args.get("confirmation_id") != preview_id:
@@ -130,7 +135,8 @@ def system_prompt(profile: dict) -> str:
 
 
 async def run_turn(token: str, profile: dict, messages: list[dict], user_text: str, *, system: Optional[str] = None,
-                   gate: bool = True, model: str = GENIE_MODEL, mcp_url: str = MCP_URL) -> AsyncIterator[dict]:
+                   gate: bool = True, model: str = GENIE_MODEL, mcp_url: str = MCP_URL,
+                   on_cost: Callable[[float], None] = lambda usd: None) -> AsyncIterator[dict]:
     """Run one user turn. Appends the new messages to `messages` (OpenAI format) and yields UI events:
     text, tool_call, tool_result, done (with usage), error.
 
@@ -161,7 +167,9 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                     if chunk.usage:
                         usage["prompt_tokens"] += chunk.usage.prompt_tokens
                         usage["completion_tokens"] += chunk.usage.completion_tokens
-                        usage["cost"] += getattr(chunk.usage, "cost", None) or 0.0
+                        cost = getattr(chunk.usage, "cost", None) or 0.0
+                        usage["cost"] += cost
+                        on_cost(cost)  # per model call, so a turn cut short is still counted
                         details = getattr(chunk.usage, "prompt_tokens_details", None)
                         usage["cached_tokens"] += (getattr(details, "cached_tokens", None) or 0) if details else 0
                     if not chunk.choices:

@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from datetime import date
 from typing import Optional
 
+import anyio
 import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -70,8 +71,25 @@ def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
         s.commit()
 
 
+def _complete(new: list[dict]) -> list[dict]:
+    """The longest prefix of a turn's messages with no tool call left unanswered, so the stored history stays
+    valid for the next turn. Starts with the user's message (run_turn appends it first)."""
+    keep, waiting = 0, set()
+    for i, m in enumerate(new):
+        waiting |= {tc["id"] for tc in m.get("tool_calls") or []}
+        if m["role"] == "tool":
+            waiting.discard(m["tool_call_id"])
+        if not waiting:
+            keep = i + 1
+    return new[:keep]
+
+
 _recent_turns: dict[uuid.UUID, deque] = {}  # user id -> start times of their recent turns
-_spend = {"day": date.today(), "usd": 0.0}  # model spend so far today, from each turn's reported cost
+_spend = {"day": date.today(), "usd": 0.0}  # model spend so far today, added after every model call
+
+
+def _add_spend(usd: float) -> None:
+    _spend["usd"] += usd
 
 
 def _check_limits(user_id: uuid.UUID) -> None:
@@ -97,18 +115,20 @@ async def chat(body: ChatIn, user: User = Depends(streaming_user), token: str = 
     async def stream():
         yield _sse({"type": "conversation", "id": str(conv_id)})
         messages = list(history)
+        new = None
         try:
-            async for event in run_turn(token, profile, messages, body.message):
-                if event["type"] == "done":
-                    _spend["usd"] += event["usage"]["cost"]
+            async for event in run_turn(token, profile, messages, body.message, on_cost=_add_spend):
                 yield _sse(event)
             new = messages[len(history):]
         except Exception:
-            # Keep the stored history valid for the next turn: drop half-finished tool calls.
-            new = [{"role": "user", "content": body.message},
-                   {"role": "assistant", "content": "Sorry, something went wrong on my side. Please try again."}]
-            yield _sse({"type": "error", "message": new[1]["content"]})
-        await anyio.to_thread.run_sync(_save, conv_id, new)
+            sorry = "Sorry, something went wrong on my side. Please try again."
+            new = _complete(messages[len(history):]) + [{"role": "assistant", "content": sorry}]
+            yield _sse({"type": "error", "message": sorry})
+        finally:
+            if new is None:  # the client went away mid-turn; keep what happened (it may include a placed order)
+                new = _complete(messages[len(history):])
+            with anyio.CancelScope(shield=True):  # a disconnect cancels this task; the save must still run
+                await anyio.to_thread.run_sync(_save, conv_id, new)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 

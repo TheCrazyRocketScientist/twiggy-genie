@@ -57,3 +57,50 @@ def test_order_events_stream_ends_at_terminal_status(client, eval_user):
     events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
     assert [e["order"]["status"] for e in events] == ["CANCELLED"]
     assert client.get(f"/api/orders/{order['order_id']}/events", headers=auth(eval_user())).status_code == 404
+
+
+def test_a_turn_cut_short_is_still_saved_and_counted(client, eval_user, monkeypatch):
+    """A client that disconnects mid-turn must not skip the spend cap, and an order placed before the cut must
+    stay in the history (half-finished tool calls are dropped so the history stays valid)."""
+    import asyncio
+
+    from sqlmodel import Session, select
+
+    from app import api_chat
+    from app.db import engine
+    from app.models import Message, User
+
+    async def fake_turn(token, profile, messages, text, on_cost, **kw):
+        messages.append({"role": "user", "content": text})
+        messages.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "place_order", "arguments": "{}"}}]})
+        messages.append({"role": "tool", "tool_call_id": "c1", "content": '{"order_id": "ORD-X"}', "is_error": False})
+        on_cost(0.01)
+        yield {"type": "tool_result"}
+        messages.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c2", "type": "function", "function": {"name": "track_order", "arguments": "{}"}}]})
+        on_cost(0.02)
+        yield {"type": "tool_call"}
+        yield {"type": "done"}
+
+    monkeypatch.setattr(api_chat, "run_turn", fake_turn)
+    monkeypatch.setitem(api_chat._spend, "usd", 0.0)
+    monkeypatch.setitem(api_chat._spend, "day", __import__("datetime").date.today())
+    uid = uuid.UUID(client.get("/api/me", headers=auth(eval_user())).json()["id"])
+    with Session(engine) as s:
+        user = s.get(User, uid)
+
+    async def disconnect_after_two_events():
+        resp = await api_chat.chat(api_chat.ChatIn(message="yes"), user=user, token="t")
+        it = resp.body_iterator
+        conv = json.loads((await it.__anext__())[6:])["id"]
+        await it.__anext__(), await it.__anext__()
+        await it.aclose()
+        return conv
+
+    conv = asyncio.run(disconnect_after_two_events())
+    assert api_chat._spend["usd"] == 0.03
+    with Session(engine) as s:
+        saved = [m.content for m in s.exec(select(Message).where(Message.conversation_id == uuid.UUID(conv))
+                                           .order_by(Message.id)).all()]
+    assert [m["role"] for m in saved] == ["user", "assistant", "tool"] and "ORD-X" in saved[2]["content"]
