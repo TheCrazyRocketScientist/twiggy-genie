@@ -69,7 +69,7 @@ The browser records audio; `/api/voice/transcribe` sends it to Sarvam (`saaras:v
 transcript is sent through `/api/chat` like typed text, so a spoken "yes" meets the same gate. `translit` is
 deliberate: Hinglish comes back in Latin script ("haan, order kar do"), which the gate's yes-words expect; a
 Devanagari transcript would be refused (safe, but frustrating). A mis-heard request fails the strict yes check
-rather than passing it. Replies to spoken turns are read with Sarvam TTS (`bulbul:v3`). Without
+rather than passing it. Replies to spoken turns are rewritten for the ear by a deterministic `voice.for_speech` (symbols, abbreviations, line layout; no extra model call) and read with Sarvam TTS (`bulbul:v4-flash`). Without
 `SARVAM_API_KEY` the page uses the browser's speech APIs.
 
 ### Why the confirmation id lives in code

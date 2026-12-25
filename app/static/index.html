@@ -345,6 +345,8 @@ voiceReady.then(() => {
   if ((serverVoice && canRecord) || Recognition) { $("#mic").classList.remove("hidden"); $("#mic").onclick = onMic; }
 });
 
+$("#composer").onsubmit = e => { e.preventDefault(); send($("#input").value); };
+
 // Re-render a stored conversation (OpenAI-format messages) after a reload.
 async function restore() {
   if (!state.conv) return;
