@@ -1,7 +1,10 @@
 """Genie chat over SSE, plus the read endpoints the web UI polls (cart panel, order tracking)."""
 
 import json
+import time
 import uuid
+from collections import defaultdict, deque
+from datetime import date
 from typing import Optional
 
 import anyio.to_thread
@@ -13,6 +16,7 @@ from sqlmodel import Session, select
 from app import commerce
 from app.agent import run_turn
 from app.auth import bearer_token, current_user
+from app.config import CHAT_DAILY_BUDGET_USD, CHAT_TURNS_PER_MINUTE
 from app.commerce_types import CartView, CommerceError, OrderResult
 from app.db import engine, get_session
 from app.models import Conversation, Message, Order, OrderItem, Profile, Restaurant, User
@@ -61,12 +65,32 @@ def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
         s.commit()
 
 
+_recent_turns: dict[uuid.UUID, deque] = defaultdict(deque)  # user id -> start times of their recent turns
+_spend = {"day": date.today(), "usd": 0.0}  # model spend so far today, from each turn's reported cost
+
+
+def _check_limits(user_id: uuid.UUID) -> None:
+    """Refuse a turn before any model call if this user is looping or today's model budget is spent."""
+    now, turns = time.monotonic(), _recent_turns[user_id]
+    while turns and now - turns[0] > 60:
+        turns.popleft()
+    if len(turns) >= CHAT_TURNS_PER_MINUTE:
+        raise HTTPException(429, f"Too many messages: at most {CHAT_TURNS_PER_MINUTE} a minute. Please wait a moment.")
+    if _spend["day"] != date.today():
+        _spend.update(day=date.today(), usd=0.0)
+    if _spend["usd"] >= CHAT_DAILY_BUDGET_USD:
+        raise HTTPException(429, "Genie's daily model budget for this demo is used up; it resets tomorrow. "
+                                 "The MCP server and the rest of the API still work.")
+    turns.append(now)
+
+
 def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
 @router.post("/chat")
 async def chat(body: ChatIn, user: User = Depends(current_user), token: str = Depends(bearer_token)):
+    _check_limits(user.id)
     conv_id, profile, history = await anyio.to_thread.run_sync(_load, user.id, body.conversation_id, body.message)
 
     async def stream():
@@ -74,6 +98,8 @@ async def chat(body: ChatIn, user: User = Depends(current_user), token: str = De
         messages = list(history)
         try:
             async for event in run_turn(token, profile, messages, body.message):
+                if event["type"] == "done":
+                    _spend["usd"] += event["usage"]["cost"]
                 yield _sse(event)
             new = messages[len(history):]
         except Exception:

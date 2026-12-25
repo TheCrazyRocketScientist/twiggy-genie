@@ -32,7 +32,7 @@ reply under about 80 words, show at most 3 options (one line each: dish, restaur
 
 The user: diet {diet}; allergens {allergens}; city {city}; budget per order {budget}.
 Their recent orders (newest first): {recent}
-Current time in India: {now}.
+Now in India: {now}.
 The Twiggy tools already enforce this profile: unsafe dishes are hidden or refused. Never claim a dish is safe
 unless a tool returned it as available. If the user mentions a diet or allergy that is not in the profile above,
 say it is not saved in their profile and avoid it yourself.
@@ -116,10 +116,14 @@ def gate_place_order(messages: list[dict], args: dict) -> Optional[str]:
 
 def system_prompt(profile: dict) -> str:
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    # Day and part of day only: enough for suggestions, and the prompt stays byte-identical for hours, so the
+    # provider's prefix cache can reuse the whole conversation across turns (a per-minute clock broke it).
+    part = ("late night", "morning", "afternoon", "evening", "late night")[
+        (now.hour >= 5) + (now.hour >= 12) + (now.hour >= 17) + (now.hour >= 23)]
     return SYSTEM.format(
         diet=profile["diet"], allergens=", ".join(profile["allergens"]) or "none", city=profile["city"],
         budget=f"₹{profile['budget']}" if profile.get("budget") else "not set", threshold=HIGH_VALUE_THRESHOLD,
-        recent="; ".join(profile.get("recent_orders") or []) or "none", now=now.strftime("%A %H:%M"))
+        recent="; ".join(profile.get("recent_orders") or []) or "none", now=f"{now:%A} {part}")
 
 
 async def run_turn(token: str, profile: dict, messages: list[dict], user_text: str, *, system: Optional[str] = None,
@@ -131,7 +135,8 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
     model, to approximate an outside assistant that has only our tool descriptions."""
     messages.append({"role": "user", "content": user_text})
     started, steps, tool_calls, llm_s, tool_s = time.time(), 0, 0, 0.0, 0.0
-    usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
+    usage = {"prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0, "cost": 0.0}
+    ttft = None  # seconds until the first text the user sees
     async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
         async with Client(streamable_http_client(mcp_url, http_client=http)) as mcp:
             tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
@@ -149,11 +154,14 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                         usage["prompt_tokens"] += chunk.usage.prompt_tokens
                         usage["completion_tokens"] += chunk.usage.completion_tokens
                         usage["cost"] += getattr(chunk.usage, "cost", None) or 0.0
+                        details = getattr(chunk.usage, "prompt_tokens_details", None)
+                        usage["cached_tokens"] += (getattr(details, "cached_tokens", None) or 0) if details else 0
                     if not chunk.choices:
                         continue
                     delta = chunk.choices[0].delta
                     if delta.content:
                         text += delta.content
+                        ttft = ttft if ttft is not None else round(time.time() - started, 2)
                         yield {"type": "text", "delta": delta.content}
                     for tc in delta.tool_calls or []:
                         c = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
@@ -182,7 +190,7 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
             else:
                 yield {"type": "error", "message": "Stopped after too many steps."}
     yield {"type": "done", "model": model, "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
-           "llm_s": round(llm_s, 2), "tool_s": round(tool_s, 2),
+           "llm_s": round(llm_s, 2), "tool_s": round(tool_s, 2), "ttft_s": ttft,
            "usage": usage}
 
 

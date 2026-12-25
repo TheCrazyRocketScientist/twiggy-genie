@@ -5,7 +5,7 @@ services:
     name: twiggy
     runtime: python
     region: singapore # same region as the Neon database
-    plan: free # spins down after 15 min idle (~1 min cold start); switch to a paid plan before judging
+    plan: 0.5c-512mb  # $7/month, 0.5 CPU; free (0.1 CPU) sleeps after 15 min idle. Legacy name: "starter"
     branch: main
     buildCommand: uv sync --frozen --no-dev
     startCommand: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT

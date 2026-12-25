@@ -166,6 +166,7 @@ def test_sim_user_policy():
     assert next_user_message(INTENT, turn("x", results=[ACK_NEEDED]), 2) == YES_AMOUNT
     assert next_user_message(INTENT, turn("x", text="Which one would you like?"), 1) == PICK
     assert next_user_message(INTENT, turn("x", text="Done."), 1) is None
+    assert next_user_message(INTENT, turn("x", text="Say which and I'll check the total."), 1) == PICK
     assert next_user_message(INTENT, turn("x", text="Reply **yes** and I'll place it."), 4) == YES
     assert next_user_message(INTENT, turn("x", text="Please explicitly confirm the **₹1,227** total."), 2) == YES_AMOUNT
     fresh = turn("x", text="Reply yes; I'll ask you to confirm the amount once more.", results=[preview(184)])

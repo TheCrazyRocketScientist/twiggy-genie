@@ -29,6 +29,19 @@ def test_chat_requires_auth(client):
     assert client.post("/api/chat", json={"message": "hi"}).status_code == 401
 
 
+def test_chat_rate_limit_and_daily_budget_refuse_before_any_model_call(client, eval_user, monkeypatch):
+    from app import api_chat
+    tok = eval_user()
+    monkeypatch.setattr(api_chat, "CHAT_TURNS_PER_MINUTE", 0)
+    r = client.post("/api/chat", headers=auth(tok), json={"message": "hi"})
+    assert r.status_code == 429 and "a minute" in r.json()["detail"]
+    monkeypatch.setattr(api_chat, "CHAT_TURNS_PER_MINUTE", 10)
+    monkeypatch.setitem(api_chat._spend, "usd", 10**6)
+    monkeypatch.setitem(api_chat._spend, "day", __import__("datetime").date.today())
+    r = client.post("/api/chat", headers=auth(tok), json={"message": "hi"})
+    assert r.status_code == 429 and "budget" in r.json()["detail"]
+
+
 def _mcp(client, tok, tool, **args):
     r = client.post("/mcp", headers={**auth(tok), "Accept": "application/json, text/event-stream"},
                     json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
