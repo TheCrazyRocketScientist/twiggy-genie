@@ -27,7 +27,8 @@ PROVIDER = {"sort": "latency", "max_price": {"prompt": 0.1, "completion": 0.5}}
 
 llm = AsyncOpenAI(base_url="https://openrouter.ai/api/v1", api_key=OPENROUTER_API_KEY)
 
-SYSTEM = """You are Genie, the ordering assistant inside the Twiggy food-delivery app. Be brief and friendly.
+SYSTEM = """You are Genie, the ordering assistant inside the Twiggy food-delivery app. Be brief and friendly: keep each
+reply under about 80 words, show at most 3 options (one line each: dish, restaurant, price, ETA), no headings.
 
 The user: diet {diet}; allergens {allergens}; city {city}; budget per order {budget}.
 Their recent orders (newest first): {recent}
@@ -209,6 +210,20 @@ async def _call_tool(mcp: Client, messages: list[dict], call: dict, gate: bool =
     return reply(r.structured_content, False)
 
 
+OLD_TOOL_CHARS = 400  # tool results from earlier turns, as the model sees them
+
+
 def _for_llm(messages: list[dict]) -> list[dict]:
-    """Strip our bookkeeping keys before sending to the model."""
-    return [{k: v for k, v in m.items() if k != "is_error"} for m in messages]
+    """Strip our bookkeeping keys before sending to the model, and shorten tool results older than the previous
+    user message: big search results would otherwise be resent on every step (the main input-token cost).
+    The previous turn stays whole so "the first one please" still resolves; the model's own replies keep the
+    names and prices it showed. The gate reads `messages`, which stays complete."""
+    users = [i for i, m in enumerate(messages) if m["role"] == "user"]
+    last_user = users[-2] if len(users) >= 2 else 0
+    out = []
+    for i, m in enumerate(messages):
+        m = {k: v for k, v in m.items() if k != "is_error"}
+        if m["role"] == "tool" and i < last_user and len(m["content"]) > OLD_TOOL_CHARS:
+            m["content"] = m["content"][:OLD_TOOL_CHARS] + "…[truncated; call the tool again if you need the rest]"
+        out.append(m)
+    return out

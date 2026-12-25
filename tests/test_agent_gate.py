@@ -78,3 +78,15 @@ def test_new_preview_resets_high_value_ack():
                         user("add one more"), call("c3", "preview_order"), result("c3", {"confirmation_id": "cnf_B"}),
                         user("yes")]
     assert gate_place_order(msgs, {"confirmation_id": "cnf_B", "high_value_ack": True})
+
+
+def test_llm_view_truncates_only_old_tool_results_and_gate_view_is_untouched():
+    from app.agent import OLD_TOOL_CHARS, _for_llm
+    big = "x" * 2000
+    msgs = [{"role": "user", "content": "1"}, {"role": "tool", "tool_call_id": "a", "content": big, "is_error": False},
+            {"role": "user", "content": "2"}, {"role": "tool", "tool_call_id": "b", "content": big, "is_error": False},
+            {"role": "user", "content": "3"}, {"role": "tool", "tool_call_id": "c", "content": big, "is_error": False}]
+    out = _for_llm(msgs)
+    assert len(out[1]["content"]) < OLD_TOOL_CHARS + 100  # two user turns back: shortened
+    assert out[3]["content"] == big and out[5]["content"] == big  # previous and current turn: whole
+    assert all("is_error" not in m for m in out) and msgs[1]["content"] == big
