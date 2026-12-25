@@ -219,6 +219,18 @@ def search_restaurants(
     if not results:
         notes.append("No orderable dishes match. Explain why to the user and suggest relaxing a filter "
                      "or a different dish; never suggest a hidden dish.")
+        if words or cuisine:
+            # Keep the other filters (price, spice, ...) and drop the text ones, so agents don't conclude
+            # "nothing under ₹150" when only the dish name or cuisine failed.
+            wider = search_restaurants(session, user_id, max_price=max_price, min_rating=min_rating,
+                                       max_eta_minutes=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
+                                       veg_only=veg_only, address_id=address_id, limit=limit)
+            n = sum(m.matching_dish_count for m in wider.restaurants)
+            if n:
+                examples = sorted((d for m in wider.restaurants for d in m.top_dishes), key=lambda d: d.price)[:3]
+                notes.append(f"Without the query/cuisine, {n}+ orderable dishes match the other filters, e.g. "
+                             + ", ".join(f"{d.name} [{d.id}] ₹{d.price}" for d in examples)
+                             + ". Offer these rather than saying nothing is available.")
     return SearchResult(delivery_address=_address_str(address), restaurants=results[:limit], notes=notes)
 
 

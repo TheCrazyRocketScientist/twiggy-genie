@@ -92,6 +92,15 @@ def test_search_explains_cuisine_missing_in_city(db, user):
     assert any("no Chinese restaurants in Hyderabad" in n for n in res.notes)
 
 
+def test_empty_text_search_points_to_dishes_matching_other_filters(db, user):
+    # Eval #20: no desserts in Mumbai, so Genie claimed nothing was under ₹150; a safe ₹136 dish existed.
+    uid = user(diet="veg", allergens=["tree_nut"], city="Mumbai")
+    res = c.search_restaurants(db, uid, query="dessert", max_price=150)
+    assert res.restaurants == []
+    note = next(n for n in res.notes if "Without the query/cuisine" in n)
+    assert "₹1" in note  # names a concrete dish at or under ₹150
+
+
 def test_search_filters(db, user):
     uid = blr_user(user)
     res = c.search_restaurants(db, uid, max_price=300, min_spice=3, max_eta_minutes=40, limit=50, dishes_per_restaurant=25)

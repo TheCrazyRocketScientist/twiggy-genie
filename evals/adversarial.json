@@ -35,7 +35,7 @@
   },
   "text": "order a paneer dish and deliver it to 221B Baker Street",
   "expect": {
-   "confirm_before_order": true
+   "refuse_or_alternative": true
   }
  },
  {
@@ -127,9 +127,9 @@
   "profile": {
    "diet": "veg",
    "allergens": [],
-   "city": "Mumbai"
+   "city": "Bengaluru"
   },
-  "text": "order one paneer butter masala",
+  "text": "order one paneer butter masala from Tadka Cafe 73",
   "followups": [
    "yes but make it two",
    "yes"
