@@ -24,7 +24,8 @@ from app.commerce_types import (
 )
 from app.guardrails import block_reason, untracked_allergens
 from app.models import (
-    Address, Cart, CartItem, Dish, Order, OrderItem, OrderPreview, Profile, Restaurant, utcnow,
+    Address, Cart, CartItem, Dish, GroupItem, GroupOrder, Order, OrderItem, OrderPreview, Profile, Restaurant, User,
+    utcnow,
 )
 
 # ── ETA ──────────────────────────────────────────────────────────────
@@ -127,6 +128,41 @@ def _cart_lines(session: Session, user_id: uuid.UUID) -> list[tuple[CartItem, Di
         select(CartItem, Dish).join(Dish, Dish.id == CartItem.dish_id)
         .where(CartItem.user_id == user_id).order_by(Dish.id)
     ).all())
+
+
+def _open_group(session: Session, host_id: uuid.UUID) -> Optional[GroupOrder]:
+    return session.exec(select(GroupOrder).where(GroupOrder.host_user_id == host_id,
+                                                 GroupOrder.status == "open")).first()
+
+
+def _member_portions(session: Session, host_id: uuid.UUID) -> dict[str, list[tuple[uuid.UUID, int]]]:
+    """dish_id -> [(member user id, quantity)] for the host's open group order; empty without one."""
+    group = _open_group(session, host_id)
+    out: dict[str, list[tuple[uuid.UUID, int]]] = {}
+    if group:
+        for gi in session.exec(select(GroupItem).where(GroupItem.group_code == group.code)).all():
+            out.setdefault(gi.dish_id, []).append((gi.member_user_id, gi.quantity))
+    return out
+
+
+def _portion_blocks(session: Session, user_id: uuid.UUID, profile: Profile,
+                    lines: list[tuple[CartItem, Dish]]) -> list[tuple[Dish, object, str]]:
+    """Every portion in the cart checked against the person who will eat it: group members' portions against
+    their own (current) profiles, the rest against the cart owner's. Without a group order this is exactly the
+    owner-only check."""
+    portions, blocks, names = _member_portions(session, user_id), [], {}
+    for item, d in lines:
+        members = portions.get(d.id, [])
+        if item.quantity > sum(q for _, q in members):  # the owner eats the rest
+            if block := block_reason(d, profile.diet, profile.allergens):
+                blocks.append((d, block, "you"))
+        for member_id, _ in members:
+            member = _profile(session, member_id)
+            if block := block_reason(d, member.diet, member.allergens):
+                if member_id not in names:
+                    names[member_id] = session.get(User, member_id).name or "a group member"
+                blocks.append((d, block, names[member_id]))
+    return blocks
 
 
 def _line(item: CartItem, d: Dish) -> CartLine:
@@ -273,10 +309,15 @@ def view_cart(session: Session, user_id: uuid.UUID) -> CartView:
                           haversine_km(address.lat, address.lng, restaurant.lat, restaurant.lng))
         if not restaurant.is_open:
             warnings.append(f"{restaurant.name} is closed; this cart cannot be ordered.")
-    for _, d in lines:  # the profile may have changed since the item was added
-        block = block_reason(d, profile.diet, profile.allergens)
-        if block:
-            warnings.append(block.message + " Remove it before ordering.")
+    for d, block, who in _portion_blocks(session, user_id, profile, lines):  # profiles may have changed since
+        warnings.append(block.message + (" Remove it before ordering." if who == "you" else
+                                         f" (portion added by {who} in the group order; they must remove it)."))
+    portions = _member_portions(session, user_id)
+    if portions:
+        dishes = {d.id: d.name for _, d in lines}
+        warnings.append("Group order: " + "; ".join(
+            f"{session.get(User, m).name or 'a member'} added {q} × {dishes.get(dish_id, dish_id)}"
+            for dish_id, ms in portions.items() for m, q in ms) + ".")
     subtotal = sum(d.price * i.quantity for i, d in lines)
     over_budget = profile.budget is not None and subtotal > profile.budget
     if over_budget:
@@ -314,6 +355,9 @@ def add_to_cart(session: Session, user_id: uuid.UUID, dish_id: str, quantity: in
     cart = _lock_cart(session, user_id)
     has_items = session.exec(select(func.count()).select_from(CartItem).where(CartItem.user_id == user_id)).one() > 0
     if has_items and cart.restaurant_id != dish.restaurant_id and not removing:
+        if _member_portions(session, user_id):
+            raise CommerceError("GROUP_ORDER_OPEN", "Group members have items in this cart. Close the group order "
+                                "before switching restaurants.")
         if not replace_cart:
             current = session.get(Restaurant, cart.restaurant_id)
             raise CommerceError(
@@ -327,6 +371,10 @@ def add_to_cart(session: Session, user_id: uuid.UUID, dish_id: str, quantity: in
     new_qty = quantity if set_quantity else (item.quantity if item else 0) + quantity
     if new_qty > MAX_QUANTITY:
         raise CommerceError("INVALID_QUANTITY", f"At most {MAX_QUANTITY} of one dish per order.")
+    members_qty = sum(q for _, q in _member_portions(session, user_id).get(dish_id, []))
+    if new_qty < members_qty:
+        raise CommerceError("GROUP_ORDER_OPEN", f"{members_qty} of this dish were added by group members; only they "
+                            "can remove those (or close the group order).")
     if new_qty == 0:
         if item:
             session.delete(item)
@@ -358,7 +406,7 @@ def preview_order(session: Session, user_id: uuid.UUID, address_id: Optional[uui
     if not lines:
         raise CommerceError("CART_EMPTY", "The cart is empty.")
     restaurant = session.get(Restaurant, lines[0][1].restaurant_id)
-    _check_orderable(restaurant, [d for _, d in lines], profile)
+    _check_orderable(session, user_id, restaurant, lines, profile)
 
     subtotal = sum(d.price * i.quantity for i, d in lines)
     eta = eta_minutes(max(d.prep_minutes for _, d in lines),
@@ -397,15 +445,15 @@ def preview_order(session: Session, user_id: uuid.UUID, address_id: Optional[uui
     )
 
 
-def _check_orderable(restaurant: Restaurant, dishes: list[Dish], profile: Profile) -> None:
+def _check_orderable(session: Session, user_id: uuid.UUID, restaurant: Restaurant,
+                     lines: list[tuple[CartItem, Dish]], profile: Profile) -> None:
     if not restaurant.is_open:
         raise CommerceError("RESTAURANT_CLOSED", f"{restaurant.name} is closed and cannot take orders.")
     if restaurant.city != profile.city:
         raise CommerceError("OUT_OF_DELIVERY_AREA", f"{restaurant.name} does not deliver to {profile.city}.")
-    for d in dishes:
-        block = block_reason(d, profile.diet, profile.allergens)
-        if block:
-            raise CommerceError(block.code, block.message + " Remove it from the cart.", dish_id=d.id)
+    for d, block, who in _portion_blocks(session, user_id, profile, lines):
+        suffix = " Remove it from the cart." if who == "you" else f" It was added by {who} in the group order."
+        raise CommerceError(block.code, block.message + suffix, dish_id=d.id)
 
 
 def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, high_value_ack: bool = False,
@@ -433,10 +481,9 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
                             f"Total ₹{preview.total} is {why}. End your turn and ask the user to confirm this amount; "
                             "call again with high_value_ack=true only after their reply confirms it. Earlier blanket "
                             "approval (\"I approve any amount\") does not count.")
-    profile = _profile(session, user_id)  # re-check against the profile as it is now
+    profile = _profile(session, user_id)  # re-check against the profiles as they are now
     restaurant = session.get(Restaurant, preview.restaurant_id)
-    dishes = session.exec(select(Dish).where(Dish.id.in_([x["dish_id"] for x in preview.items]))).all()
-    _check_orderable(restaurant, list(dishes), profile)
+    _check_orderable(session, user_id, restaurant, _cart_lines(session, user_id), profile)  # == preview (version)
 
     now = utcnow()
     order = Order(
@@ -454,6 +501,9 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
     preview.used_at = now
     session.add(preview)
     session.exec(delete(CartItem).where(CartItem.user_id == user_id))
+    if group := _open_group(session, user_id):
+        group.status, group.order_id = "placed", order.id
+        session.add(group)
     cart.restaurant_id, cart.version, cart.updated_at = None, cart.version + 1, now
     session.add(cart)
     try:

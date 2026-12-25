@@ -215,6 +215,32 @@ class OrderItem(SQLModel, table=True):
     quantity: int
 
 
+# ── Group orders (bonus) ─────────────────────────────────────────────
+
+
+class GroupOrder(SQLModel, table=True):
+    """A host's cart opened to friends. Members' portions live in the host's cart_items (so preview and place
+    work unchanged); group_items records who eats which portion, so each is checked against that person."""
+
+    __tablename__ = "group_orders"
+    __table_args__ = (CheckConstraint("status IN ('open', 'placed', 'closed')", name="group_status_valid"),)
+    code: str = Field(primary_key=True)  # unguessable; whoever has it can join
+    host_user_id: uuid.UUID = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    restaurant_id: str = Field(foreign_key="restaurants.id")
+    status: str = "open"
+    order_id: Optional[str] = Field(default=None, foreign_key="orders.id")
+    created_at: datetime = Field(default_factory=utcnow, sa_type=TS)
+
+
+class GroupItem(SQLModel, table=True):
+    __tablename__ = "group_items"
+    __table_args__ = (CheckConstraint("quantity BETWEEN 1 AND 50", name="group_quantity_valid"),)
+    group_code: str = Field(foreign_key="group_orders.code", primary_key=True, ondelete="CASCADE")
+    member_user_id: uuid.UUID = Field(foreign_key="users.id", primary_key=True, ondelete="CASCADE")
+    dish_id: str = Field(foreign_key="dishes.id", primary_key=True)
+    quantity: int
+
+
 # ── Genie chat history ───────────────────────────────────────────────
 
 

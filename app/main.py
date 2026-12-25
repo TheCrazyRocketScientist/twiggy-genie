@@ -7,6 +7,7 @@ from sqlalchemy import text
 
 from app.api_account import router as account_router
 from app.api_chat import router as chat_router
+from app.api_groups import router as groups_router
 from app.db import engine
 from app.mcp_server import mcp, mcp_app
 
@@ -20,6 +21,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Twiggy", lifespan=lifespan)
 app.include_router(account_router)
 app.include_router(chat_router)
+app.include_router(groups_router)
 
 
 @app.get("/health")

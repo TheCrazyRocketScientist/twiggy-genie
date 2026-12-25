@@ -91,8 +91,9 @@ Errors come back as `isError` results with JSON `{"error": CODE, "message": ...}
 | G2 | Preference memory | ✅ | Genie's context includes the user's last 5 orders. "The usual please" rebuilds and previews the last order. |
 | G3 | Live tracking pushed into chat | ✅ | `GET /api/orders/{id}/events` (SSE). Status changes appear as chat messages and in the tracker. |
 | Bonus | Hinglish | ✅ | Replies in Hinglish when the user writes Hinglish; "haan"/"ji" count as yes |
-| Bonus | Time-of-day suggestions | ✅ (light) | The current time in India is in Genie's context, for suggestions when the user is undecided. There's no weather data. |
-| Bonus | Voice, group orders | ❌ | Not built |
+| Bonus | Time-of-day and weather suggestions | ✅ | Genie's context has the day, the part of day and the city's current weather (Open-Meteo, no key; cached hourly; left out if unavailable), for suggestions when the user is undecided |
+| Bonus | Voice | ✅ | 🎤 in the composer (browser speech recognition, `en-IN`; Chrome, Edge, Safari). Replies to spoken turns are read aloud. A spoken "yes" is ordinary text, so it goes through the same confirmation gate. |
+| Bonus | Group orders | ✅ | The host clicks *Invite friends* and shares the link. Friends pick dishes from the host's restaurant, and **each portion is checked against the person who eats it**: a non-veg friend can add chicken to a veg host's order, but the host can't add it for themselves. Members' changes invalidate the host's preview, and only the host places the order (with the usual confirmation). REST + UI only; the MCP server keeps exactly 8 tools. |
 
 ---
 
@@ -261,7 +262,7 @@ open http://localhost:8000
 | `ORDER_STAGE_SECONDS` | Simulated seconds per order stage (default 45) |
 | `MCP_URL` | Where Genie reaches the MCP server (default `http://127.0.0.1:$PORT/mcp`) |
 
-**Tests:** 200 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
+**Tests:** 212 tests, run against a real Postgres: `uv run pytest`. They include a judge-style MCP trap suite (`tests/test_mcp_traps.py`) and seeded random searches checked against the dataset files for safety and recall (`tests/test_search_properties.py`). Set `TEST_DATABASE_URL` in `.env` (e.g. a
 Neon branch) to keep test users out of the main database; users created by tests are deleted afterwards.
 The tests need no LLM or API key; the agent is covered by the evals.
 
@@ -283,8 +284,13 @@ above). Then run `uv run python -m scripts.seed` once against the same database,
 - **Delivery is limited to the user's city.** `get_menu` works for any city, but `add_to_cart` refuses
   restaurants outside the user's city with `OUT_OF_DELIVERY_AREA`.
 - **No migrations yet** (`create_all()`); see TODO.md.
-- **The free Render plan sleeps after 15 minutes idle,** and the first request then takes ~50 s. The instance
-  will be on a paid plan before judging.
+- **Chat limits are in memory:** 10 turns a minute per user, and a daily model budget
+  (`CHAT_DAILY_BUDGET_USD`, default $1.50) against denial-of-wallet, because eval tokens need no login.
+  A restart resets both. The MCP server has no limits; it costs no model money.
+- **Group orders:** a member's dietary profile is checked, but delivery goes to the host's address. Members
+  can't use Genie inside the group; they use the menu panel.
+- **There's no model fallback.** OpenRouter already fails over between providers of the same model. I didn't
+  add a second model because I couldn't test a model outage.
 
 ---
 
