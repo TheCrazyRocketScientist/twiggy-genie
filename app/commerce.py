@@ -145,12 +145,14 @@ def _member_portions(session: Session, host_id: uuid.UUID) -> dict[str, list[tup
     return out
 
 
-def _portion_blocks(session: Session, user_id: uuid.UUID, profile: Profile,
-                    lines: list[tuple[CartItem, Dish]]) -> list[tuple[Dish, object, str]]:
+def _portion_blocks(session: Session, user_id: uuid.UUID, profile: Profile, lines: list[tuple[CartItem, Dish]],
+                    portions: Optional[dict[str, list[tuple[uuid.UUID, int]]]] = None) -> list[tuple[Dish, object, str]]:
     """Every portion in the cart checked against the person who will eat it: group members' portions against
     their own (current) profiles, the rest against the cart owner's. Without a group order this is exactly the
     owner-only check."""
-    portions, blocks, names = _member_portions(session, user_id), [], {}
+    if portions is None:
+        portions = _member_portions(session, user_id)
+    blocks, names = [], {}
     for item, d in lines:
         members = portions.get(d.id, [])
         if item.quantity > sum(q for _, q in members):  # the owner eats the rest
@@ -309,10 +311,10 @@ def view_cart(session: Session, user_id: uuid.UUID) -> CartView:
                           haversine_km(address.lat, address.lng, restaurant.lat, restaurant.lng))
         if not restaurant.is_open:
             warnings.append(f"{restaurant.name} is closed; this cart cannot be ordered.")
-    for d, block, who in _portion_blocks(session, user_id, profile, lines):  # profiles may have changed since
+    portions = _member_portions(session, user_id)
+    for d, block, who in _portion_blocks(session, user_id, profile, lines, portions):  # profiles may have changed
         warnings.append(block.message + (" Remove it before ordering." if who == "you" else
                                          f" (portion added by {who} in the group order; they must remove it)."))
-    portions = _member_portions(session, user_id)
     if portions:
         dishes = {d.id: d.name for _, d in lines}
         warnings.append("Group order: " + "; ".join(
@@ -456,14 +458,19 @@ def _check_orderable(session: Session, user_id: uuid.UUID, restaurant: Restauran
         raise CommerceError(block.code, block.message + suffix, dish_id=d.id)
 
 
+def _existing_order(session: Session, user_id: uuid.UUID, idempotency_key: Optional[str]) -> Optional[Order]:
+    if not idempotency_key:
+        return None
+    return session.exec(select(Order).where(Order.user_id == user_id,
+                                            Order.idempotency_key == idempotency_key)).first()
+
+
 def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, high_value_ack: bool = False,
                 idempotency_key: Optional[str] = None) -> OrderResult:
     """Place the previewed order. Never succeeds without a valid, unused, unexpired confirmation id."""
-    if idempotency_key:
-        existing = session.exec(select(Order).where(Order.user_id == user_id,
-                                                    Order.idempotency_key == idempotency_key)).first()
-        if existing:
-            return _order_result(session, existing)
+    existing = _existing_order(session, user_id, idempotency_key)
+    if existing:
+        return _order_result(session, existing)
 
     preview = session.exec(select(OrderPreview).where(OrderPreview.id == confirmation_id).with_for_update()).first()
     if preview is None or preview.user_id != user_id:
@@ -510,11 +517,9 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
         session.commit()
     except IntegrityError:  # a concurrent call with the same idempotency key or preview won the race
         session.rollback()
-        if idempotency_key:
-            existing = session.exec(select(Order).where(Order.user_id == user_id,
-                                                        Order.idempotency_key == idempotency_key)).first()
-            if existing:
-                return _order_result(session, existing)
+        existing = _existing_order(session, user_id, idempotency_key)
+        if existing:
+            return _order_result(session, existing)
         raise CommerceError("CONFIRMATION_USED", "This confirmation id was already used.")
     return _order_result(session, order)
 

@@ -129,7 +129,7 @@
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
-const state = { token: localStorage.getItem("twiggy_token"), conv: localStorage.getItem("twiggy_conv"), me: null, meta: null, orderId: null };
+const state = { token: localStorage.getItem("twiggy_token"), conv: localStorage.getItem("twiggy_conv"), me: null, meta: null };
 const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
 const CART_TOOLS = new Set(["add_to_cart", "preview_order", "place_order", "view_cart"]);
 const SUGGESTIONS = ["Something spicy under ₹300 that arrives in 30 minutes", "What's good for a light lunch?", "Track my order", "Show my cart"];
@@ -246,31 +246,23 @@ async function send(text, { spoken = false } = {}) {
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}` },
       body: JSON.stringify({ message: text, ...(state.conv ? { conversation_id: state.conv } : {}) }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-    const reader = r.body.getReader(), dec = new TextDecoder(); let pending = "";
-    while (true) {
-      const { value, done } = await reader.read(); if (done) break;
-      pending += dec.decode(value, { stream: true });
-      const parts = pending.split("\n\n"); pending = parts.pop();
-      for (const p of parts) {
-        if (!p.startsWith("data: ")) continue;
-        const e = JSON.parse(p.slice(6));
-        if (e.type === "conversation") { state.conv = e.id; localStorage.setItem("twiggy_conv", e.id); }
-        else if (e.type === "text") { buf += e.delta; said += e.delta; textEl.innerHTML = md(buf); }
-        else if (e.type === "tool_call") {
-          if (buf) { textEl = document.createElement("div"); bubble.appendChild(textEl); buf = ""; }
-          tools[e.id] = toolBox(e.name, e.args); bubble.insertBefore(tools[e.id], textEl);
-        }
-        else if (e.type === "tool_result") {
-          finishTool(tools[e.id], e.ok, e.result);
-          if (CART_TOOLS.has(e.name)) refreshCart();
-          if (e.ok && e.result.order_id) { showOrder(e.result); watchOrder(e.result.order_id); }
-        }
-        else if (e.type === "done") msg.insertAdjacentHTML("beforeend",
-          `<div class="meta">${e.tool_calls} tool call(s) · ${e.latency_s}s · $${e.usage.cost.toFixed(5)}</div>`);
-        else if (e.type === "error") { buf += `\n\n⚠️ ${e.message}`; textEl.innerHTML = md(buf); }
-        $("#log").scrollTop = 1e9;
+    if (!r.ok) throw new Error(errText((await r.json().catch(() => ({}))).detail) || r.statusText);
+    for await (const e of sseEvents(r)) {
+      if (e.type === "conversation") { state.conv = e.id; localStorage.setItem("twiggy_conv", e.id); }
+      else if (e.type === "text") { buf += e.delta; said += e.delta; textEl.innerHTML = md(buf); }
+      else if (e.type === "tool_call") {
+        if (buf) { textEl = document.createElement("div"); bubble.appendChild(textEl); buf = ""; }
+        tools[e.id] = toolBox(e.name, e.args); bubble.insertBefore(tools[e.id], textEl);
       }
+      else if (e.type === "tool_result") {
+        finishTool(tools[e.id], e.ok, e.result);
+        if (CART_TOOLS.has(e.name)) refreshCart();
+        if (e.ok && e.result.order_id) { showOrder(e.result); watchOrder(e.result.order_id); }
+      }
+      else if (e.type === "done") msg.insertAdjacentHTML("beforeend",
+        `<div class="meta">${e.tool_calls} tool call(s) · ${e.latency_s}s · $${e.usage.cost.toFixed(5)}</div>`);
+      else if (e.type === "error") { buf += `\n\n⚠️ ${e.message}`; textEl.innerHTML = md(buf); }
+      $("#log").scrollTop = 1e9;
     }
   } catch (err) { textEl.innerHTML = md(`⚠️ ${err.message}`); }
   $("#send").disabled = false; $("#input").focus();
@@ -288,6 +280,7 @@ const voiceReady = fetch("/api/voice/config").then(r => r.json()).then(c => { se
 function browserSpeak(text) {
   if (!window.speechSynthesis || !text.trim()) return;
   speechSynthesis.cancel();
+  // Same stripping as voice.screen_text on the server.
   const u = new SpeechSynthesisUtterance(text.replace(/[*_#`>|]/g, "").replace(/\[[A-Z]\d+\]/g, "").slice(0, 600));
   u.lang = "en-IN"; speechSynthesis.speak(u);
 }
@@ -368,7 +361,7 @@ async function restore() {
 // ── side panel ───────────────────────────────────────────────────────
 async function refreshCart() {
   const c = await api("/api/cart").catch(() => null); if (!c) return;
-  if ($("#invite")) $("#invite").disabled = !c.items.length;
+  if ($("#invite")) $("#invite").disabled = !c.items.length;  // absent while hosting: the group panel replaces it
   if (!c.items.length) { $("#cart").innerHTML = `<span class="muted">Empty · delivering to ${esc(c.delivery_address.label)}</span>`; return; }
   $("#cart").innerHTML = `<div class="muted">${esc(c.restaurant_name)} · ETA ${c.eta_minutes} min</div>` +
     c.items.map(i => `<div class="line"><span>${i.quantity} × ${esc(i.name)}</span><span>${rupees(i.line_total)}</span></div>`).join("") +
@@ -420,7 +413,7 @@ async function renderGroup() {
     catch (e) { alert(e.message); }
     renderGroup();
   });
-  if (!groupTimer) groupTimer = setInterval(() => { renderGroup(); if (g.is_host) refreshCart(); }, 5000);
+  if (!groupTimer) groupTimer = setInterval(() => { if (document.hidden) return; renderGroup(); if (g.is_host) refreshCart(); }, 5000);
 }
 $("#invite").onclick = async () => {
   try { const g = await api("/api/groups", { method: "POST" }); localStorage.setItem("twiggy_group", g.code); renderGroup(); }
@@ -428,13 +421,25 @@ $("#invite").onclick = async () => {
 };
 
 function showOrder(o) {
-  state.orderId = o.order_id;
   const at = STAGES.indexOf(o.status);
   $("#order").innerHTML = `<div class="line"><b>${esc(o.order_id)}</b><span>${rupees(o.total)}</span></div>` +
     `<div class="muted">${esc(o.restaurant_name)} · ${o.items.map(i => `${i.quantity} × ${esc(i.name)}`).join(", ")}</div>` +
     (o.status === "CANCELLED" ? `<p class="warn">Cancelled</p>` :
       `<ul class="steps">${STAGES.map((s, i) => `<li class="${i < at || o.status === "DELIVERED" ? "done" : i === at ? "now" : ""}">${s.replaceAll("_", " ").toLowerCase()}</li>`).join("")}</ul>`) +
     `<div class="muted">${o.cancellable ? "Can still be cancelled (ask Genie). " : ""}Simulated: each stage takes under a minute.</div>`;
+}
+
+// Server-sent events from a fetch() response (EventSource can't send the Authorization header).
+async function* sseEvents(r) {
+  const reader = r.body.getReader(), dec = new TextDecoder(); let pending = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read(); if (done) return;
+      pending += dec.decode(value, { stream: true });
+      const parts = pending.split("\n\n"); pending = parts.pop();
+      for (const p of parts) if (p.startsWith("data: ")) yield JSON.parse(p.slice(6));
+    }
+  } finally { reader.cancel().catch(() => {}); }
 }
 
 // Live tracking (G3): one SSE stream per order; status changes after the first event are also posted into the chat.
@@ -445,18 +450,12 @@ async function watchOrder(orderId) {
   try {
     const r = await fetch(`/api/orders/${encodeURIComponent(orderId)}/events`, { headers: { Authorization: `Bearer ${state.token}` } });
     if (!r.ok) return;
-    const reader = r.body.getReader(), dec = new TextDecoder(); let pending = "", first = true;
-    while (watching === orderId) {
-      const { value, done } = await reader.read(); if (done) break;
-      pending += dec.decode(value, { stream: true });
-      const parts = pending.split("\n\n"); pending = parts.pop();
-      for (const p of parts) {
-        if (!p.startsWith("data: ")) continue;
-        const o = JSON.parse(p.slice(6)).order;
-        showOrder(o);
-        if (!first) addMsg("assistant", `📦 Order <b>${esc(o.order_id)}</b> is now <b>${o.status.replaceAll("_", " ").toLowerCase()}</b>.`).classList.add("status");
-        first = false;
-      }
+    let first = true;
+    for await (const { order: o } of sseEvents(r)) {
+      if (watching !== orderId) break;
+      showOrder(o);
+      if (!first) addMsg("assistant", `📦 Order <b>${esc(o.order_id)}</b> is now <b>${o.status.replaceAll("_", " ").toLowerCase()}</b>.`);
+      first = false;
     }
   } finally { if (watching === orderId) watching = null; }
 }

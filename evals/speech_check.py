@@ -56,7 +56,7 @@ async def main():
 
     cases = []  # (kind, screen, spoken)
     for r in replies:
-        screen = re.sub(r"[*_#`>|]|\[[A-Z]\d+\]", "", r).strip()
+        screen = voice.screen_text(r)
         spoken = voice.for_speech(r)
         cases.append(("faithful", screen, spoken))
         cases += [(k, screen, v) for k, v in mutations(spoken).items()]

@@ -4,7 +4,6 @@ Dish ids come from the dataset (Bengaluru): D0001 veg not Jain, D0002 non-veg, D
 D0010 veg with peanut, D0159 egg, D0301 from a closed restaurant, D1201 cheapest veg with no allergens.
 """
 
-import json
 import threading
 import uuid
 

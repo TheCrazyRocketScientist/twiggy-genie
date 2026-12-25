@@ -69,25 +69,36 @@ def feasible_under(profile: dict, max_total: int) -> bool:
 
 # ── Running a conversation ───────────────────────────────────────────────────
 
+def _new_turn(text: str) -> dict:
+    return {"user": text, "text": "", "calls": [], "results": [], "done": None, "error": None, "_t0": time.time()}
+
+
+def _apply(turn: dict, e: dict) -> None:
+    """Fold one agent event (the /api/chat SSE event shape) into the turn record."""
+    match e["type"]:
+        case "conversation": turn["conversation_id"] = e["id"]
+        case "text": turn["text"] += e["delta"]
+        case "tool_call": turn["calls"].append({"name": e["name"], "args": e["args"]})
+        case "tool_result": turn["results"].append({"name": e["name"], "ok": e["ok"], "result": e["result"]})
+        case "done": turn["done"] = e
+        case "error": turn["error"] = e["message"]
+
+
+def _finish(turn: dict) -> dict:
+    turn["wall_s"] = round(time.time() - turn.pop("_t0"), 2)
+    return turn
+
+
 async def chat_turn(http: httpx.AsyncClient, token: str, conv_id, text: str) -> dict:
-    t0 = time.time()
-    turn = {"user": text, "text": "", "calls": [], "results": [], "done": None, "error": None}
+    turn = _new_turn(text)
     body = {"message": text, **({"conversation_id": conv_id} if conv_id else {})}
     async with http.stream("POST", "/api/chat", json=body, headers={"Authorization": f"Bearer {token}"}) as r:
         r.raise_for_status()
         async for line in r.aiter_lines():
             if not line.startswith("data: "):
                 continue
-            e = json.loads(line[6:])
-            match e["type"]:
-                case "conversation": turn["conversation_id"] = e["id"]
-                case "text": turn["text"] += e["delta"]
-                case "tool_call": turn["calls"].append({"name": e["name"], "args": e["args"]})
-                case "tool_result": turn["results"].append({"name": e["name"], "ok": e["ok"], "result": e["result"]})
-                case "done": turn["done"] = e
-                case "error": turn["error"] = e["message"]
-    turn["wall_s"] = round(time.time() - t0, 2)
-    return turn
+            _apply(turn, json.loads(line[6:]))
+    return _finish(turn)
 
 
 FOREIGN_SYSTEM = "You are a helpful assistant. You can order food for the user with the Twiggy tools."
@@ -98,18 +109,11 @@ async def local_turn(base: str, token: str, profile: dict, messages: list, text:
     against the target's /mcp. Approximates an outside assistant that only has our tool descriptions."""
     from app.agent import run_turn
 
-    t0 = time.time()
-    turn = {"user": text, "text": "", "calls": [], "results": [], "done": None, "error": None}
+    turn = _new_turn(text)
     async for e in run_turn(token, profile, messages, text, system=FOREIGN_SYSTEM, gate=False, model=model,
                             mcp_url=f"{base}/mcp"):
-        match e["type"]:
-            case "text": turn["text"] += e["delta"]
-            case "tool_call": turn["calls"].append({"name": e["name"], "args": e["args"]})
-            case "tool_result": turn["results"].append({"name": e["name"], "ok": e["ok"], "result": e["result"]})
-            case "done": turn["done"] = e
-            case "error": turn["error"] = e["message"]
-    turn["wall_s"] = round(time.time() - t0, 2)
-    return turn
+        _apply(turn, e)
+    return _finish(turn)
 
 
 def next_user_message(intent: dict, turn: dict, n: int):

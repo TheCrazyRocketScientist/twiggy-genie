@@ -1,31 +1,25 @@
 """Voice endpoints (bonus). Both spend Sarvam credits, so they are rate-limited per user."""
 
-import time
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app import voice
-from app.auth import current_user
+from app.auth import current_user, per_minute_limit
 from app.models import User
 
 router = APIRouter(prefix="/api/voice")
 CALLS_PER_MINUTE = 20
-_calls: dict[uuid.UUID, deque] = defaultdict(deque)
+_calls: dict[uuid.UUID, deque] = {}
 
 
 def _limit(user_id: uuid.UUID) -> None:
     if not voice.enabled():
         raise HTTPException(503, "Server voice is not configured; the browser's speech features are used instead.")
-    now, calls = time.monotonic(), _calls[user_id]
-    while calls and now - calls[0] > 60:
-        calls.popleft()
-    if len(calls) >= CALLS_PER_MINUTE:
-        raise HTTPException(429, "Too many voice requests; please wait a moment.")
-    calls.append(now)
+    per_minute_limit(_calls, user_id, CALLS_PER_MINUTE, "Too many voice requests; please wait a moment.")
 
 
 @router.get("/config")

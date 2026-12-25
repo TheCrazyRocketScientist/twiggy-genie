@@ -6,6 +6,7 @@ from sqlmodel import Session
 
 from app import groups
 from app.auth import current_user
+from app.constants import MAX_QUANTITY
 from app.commerce_types import CommerceError
 from app.db import get_session
 from app.models import User
@@ -24,7 +25,7 @@ def _call(fn, *args):
 
 class ItemIn(BaseModel):
     dish_id: str
-    quantity: int = Field(ge=0, le=50, description="Your quantity of this dish; 0 removes it.")
+    quantity: int = Field(ge=0, le=MAX_QUANTITY, description="Your quantity of this dish; 0 removes it.")
 
 
 @router.post("")

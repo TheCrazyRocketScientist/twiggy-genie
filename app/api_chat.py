@@ -1,7 +1,6 @@
 """Genie chat over SSE, plus the read endpoints the web UI polls (cart panel, order tracking)."""
 
 import json
-import time
 import uuid
 from collections import defaultdict, deque
 from datetime import date
@@ -15,7 +14,7 @@ from sqlmodel import Session, select
 
 from app import commerce
 from app.agent import run_turn
-from app.auth import bearer_token, current_user
+from app.auth import bearer_token, current_user, per_minute_limit, streaming_user
 from app.config import CHAT_DAILY_BUDGET_USD, CHAT_TURNS_PER_MINUTE
 from app.commerce_types import CartView, CommerceError, OrderResult
 from app.db import engine, get_session
@@ -39,24 +38,30 @@ def _load(user_id: uuid.UUID, conversation_id: Optional[uuid.UUID], first_messag
             s.add(conv)
             s.commit()
             return conv.id, profile, []
-        conv = s.get(Conversation, conversation_id)
-        if conv is None or conv.user_id != user_id:
-            raise HTTPException(404, "conversation not found")
-        rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
-        return conv.id, profile, [r.content for r in rows]
+        conv, messages = _own_conversation(s, user_id, conversation_id)
+        return conv.id, profile, messages
+
+
+def _own_conversation(s: Session, user_id: uuid.UUID, conversation_id: uuid.UUID) -> tuple[Conversation, list[dict]]:
+    conv = s.get(Conversation, conversation_id)
+    if conv is None or conv.user_id != user_id:
+        raise HTTPException(404, "conversation not found")
+    rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
+    return conv, [r.content for r in rows]
 
 
 def _recent_orders(s: Session, user_id: uuid.UUID, n: int = 5) -> list[str]:
     """Short summaries of the user's last orders, for "the usual?" (G2)."""
     orders = s.exec(select(Order).where(Order.user_id == user_id, Order.cancelled_at.is_(None))
                     .order_by(Order.placed_at.desc()).limit(n)).all()
-    out = []
-    for o in orders:
-        items = s.exec(select(OrderItem).where(OrderItem.order_id == o.id)).all()
-        rest = s.get(Restaurant, o.restaurant_id)
-        out.append(f"{o.placed_at:%d %b}: {rest.name} [{rest.id}] — "
-                   + ", ".join(f"{i.quantity} × {i.name} [{i.dish_id}]" for i in items) + f" (₹{o.total})")
-    return out
+    items: dict[str, list[OrderItem]] = defaultdict(list)
+    for i in s.exec(select(OrderItem).where(OrderItem.order_id.in_([o.id for o in orders]))).all():
+        items[i.order_id].append(i)
+    names = dict(s.exec(select(Restaurant.id, Restaurant.name)
+                        .where(Restaurant.id.in_({o.restaurant_id for o in orders}))).all())
+    return [f"{o.placed_at:%d %b}: {names[o.restaurant_id]} [{o.restaurant_id}] — "
+            + ", ".join(f"{i.quantity} × {i.name} [{i.dish_id}]" for i in items[o.id]) + f" (₹{o.total})"
+            for o in orders]
 
 
 def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
@@ -65,23 +70,19 @@ def _save(conversation_id: uuid.UUID, new: list[dict]) -> None:
         s.commit()
 
 
-_recent_turns: dict[uuid.UUID, deque] = defaultdict(deque)  # user id -> start times of their recent turns
+_recent_turns: dict[uuid.UUID, deque] = {}  # user id -> start times of their recent turns
 _spend = {"day": date.today(), "usd": 0.0}  # model spend so far today, from each turn's reported cost
 
 
 def _check_limits(user_id: uuid.UUID) -> None:
     """Refuse a turn before any model call if this user is looping or today's model budget is spent."""
-    now, turns = time.monotonic(), _recent_turns[user_id]
-    while turns and now - turns[0] > 60:
-        turns.popleft()
-    if len(turns) >= CHAT_TURNS_PER_MINUTE:
-        raise HTTPException(429, f"Too many messages: at most {CHAT_TURNS_PER_MINUTE} a minute. Please wait a moment.")
     if _spend["day"] != date.today():
         _spend.update(day=date.today(), usd=0.0)
     if _spend["usd"] >= CHAT_DAILY_BUDGET_USD:
         raise HTTPException(429, "Genie's daily model budget for this demo is used up; it resets tomorrow. "
                                  "The MCP server and the rest of the API still work.")
-    turns.append(now)
+    per_minute_limit(_recent_turns, user_id, CHAT_TURNS_PER_MINUTE,
+                     f"Too many messages: at most {CHAT_TURNS_PER_MINUTE} a minute. Please wait a moment.")
 
 
 def _sse(event: dict) -> str:
@@ -89,7 +90,7 @@ def _sse(event: dict) -> str:
 
 
 @router.post("/chat")
-async def chat(body: ChatIn, user: User = Depends(current_user), token: str = Depends(bearer_token)):
+async def chat(body: ChatIn, user: User = Depends(streaming_user), token: str = Depends(bearer_token)):
     _check_limits(user.id)
     conv_id, profile, history = await anyio.to_thread.run_sync(_load, user.id, body.conversation_id, body.message)
 
@@ -115,11 +116,8 @@ async def chat(body: ChatIn, user: User = Depends(current_user), token: str = De
 @router.get("/conversations/{conversation_id}")
 def conversation(conversation_id: uuid.UUID, user: User = Depends(current_user), s: Session = Depends(get_session)):
     """The stored messages, for re-rendering a chat after a page reload."""
-    conv = s.get(Conversation, conversation_id)
-    if conv is None or conv.user_id != user.id:
-        raise HTTPException(404, "conversation not found")
-    rows = s.exec(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id)).all()
-    return {"id": conv.id, "title": conv.title, "messages": [r.content for r in rows]}
+    conv, messages = _own_conversation(s, user.id, conversation_id)
+    return {"id": conv.id, "title": conv.title, "messages": messages}
 
 
 @router.get("/cart", response_model=CartView)
@@ -136,7 +134,7 @@ def track(order_id: Optional[str] = None, user: User = Depends(current_user), s:
 
 
 @router.get("/orders/{order_id}/events")
-async def order_events(order_id: str, user: User = Depends(current_user)):
+async def order_events(order_id: str, user: User = Depends(streaming_user)):
     """SSE: the order now, then again on every status change, until it is delivered or cancelled (G3)."""
     def snapshot() -> OrderResult:
         with Session(engine) as s:

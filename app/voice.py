@@ -64,6 +64,11 @@ SPOKEN = [
 ]
 
 
+def screen_text(text: str) -> str:
+    """The reply as the user reads it: without markdown symbols and [D123] dish ids."""
+    return re.sub(r"[*_#`>|]|\[[A-Z]\d+\]", "", text).strip()
+
+
 def for_speech(text: str) -> str:
     text = text.strip()
     for pattern, repl in SPOKEN:
@@ -119,7 +124,7 @@ def numbers_kept(rules: str, candidate: str) -> bool:
 
 async def speech_script(text: str) -> tuple[str, dict]:
     """What to say for `text`, and how it was chosen: {"source": "model"|"rules", "p": float|None}."""
-    screen = re.sub(r"[*_#`>|]|\[[A-Z]\d+\]", "", text).strip()[:1500]
+    screen = screen_text(text)[:1500]
     rules = for_speech(text)[:900]
     try:
         async with httpx.AsyncClient(timeout=4) as http:

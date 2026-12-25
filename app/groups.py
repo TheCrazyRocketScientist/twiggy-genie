@@ -7,7 +7,7 @@ import uuid
 
 from sqlmodel import Session, select
 
-from app.commerce import CommerceError, _lock_cart, _member_portions, _profile
+from app.commerce import CommerceError, _lock_cart, _member_portions, _open_group, _profile
 from app.constants import MAX_QUANTITY
 from app.guardrails import block_reason
 from app.models import CartItem, Dish, GroupItem, GroupOrder, Restaurant, User, utcnow
@@ -29,8 +29,7 @@ def _bump(session: Session, cart) -> None:
 
 def create(session: Session, host_id: uuid.UUID) -> dict:
     """Open the host's current cart to friends (returns the existing open group if there is one)."""
-    existing = session.exec(select(GroupOrder).where(GroupOrder.host_user_id == host_id,
-                                                     GroupOrder.status == "open")).first()
+    existing = _open_group(session, host_id)
     if existing:
         return view(session, host_id, existing.code)
     cart = _lock_cart(session, host_id)

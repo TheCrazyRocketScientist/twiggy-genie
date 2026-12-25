@@ -5,9 +5,9 @@ import time
 
 import httpx
 
-CITY_COORDS = {"Bengaluru": (12.968, 77.587), "Chennai": (13.069, 80.275), "Delhi": (28.622, 77.215),
-               "Hyderabad": (17.389, 78.48), "Mumbai": (19.059, 72.878), "Pune": (18.512, 73.874)}
-_cache: dict[str, tuple[int, str]] = {}  # city -> (hour bucket, description)
+from app.constants import LOCALITIES
+
+_cache: dict[str, tuple[int, str | None]] = {}  # city -> (hour bucket, description or None if unavailable)
 
 
 def describe(temp_c: float, rain_mm: float, code: int) -> str:
@@ -18,12 +18,12 @@ def describe(temp_c: float, rain_mm: float, code: int) -> str:
 
 async def current(city: str) -> str | None:
     """A short description such as "warm and raining, about 27°C", or None if unknown or unavailable."""
-    if city not in CITY_COORDS:
+    if city not in LOCALITIES:
         return None
     hour = int(time.time() // 3600)
     if city in _cache and _cache[city][0] == hour:
         return _cache[city][1]
-    lat, lng = CITY_COORDS[city]
+    lat, lng = LOCALITIES[city]["City Centre"]
     try:
         async with httpx.AsyncClient(timeout=2) as http:
             r = await http.get("https://api.open-meteo.com/v1/forecast", params={
@@ -31,6 +31,6 @@ async def current(city: str) -> str | None:
             c = r.raise_for_status().json()["current"]
         text = describe(c["temperature_2m"], c["precipitation"], c["weather_code"])
     except (httpx.HTTPError, KeyError, ValueError):
-        return None  # suggestions just won't mention the weather
+        text = None  # suggestions just won't mention the weather; cached so an outage isn't retried every turn
     _cache[city] = (hour, text)
     return text

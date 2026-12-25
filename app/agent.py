@@ -104,7 +104,8 @@ def gate_place_order(messages: list[dict], args: dict) -> Optional[str]:
         call = calls.get(m["tool_call_id"], {})
         if call.get("name") == "preview_order" and not m.get("is_error"):
             preview_at, preview_id, ack_asked_at = i, json.loads(m["content"])["confirmation_id"], None
-        elif call.get("name") == "place_order" and "HIGH_VALUE_ACK_REQUIRED" in m["content"]:
+        elif (call.get("name") == "place_order" and m.get("is_error")
+              and json.loads(m["content"]).get("error") == "HIGH_VALUE_ACK_REQUIRED"):
             ack_asked_at = i
     if preview_id is None or preview_at > last_user:
         return "The user has not seen a preview yet. Call preview_order and show it to them first."
@@ -143,9 +144,12 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
     ttft = None  # seconds until the first text the user sees
     async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
         async with Client(streamable_http_client(mcp_url, http_client=http)) as mcp:
-            tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
-                                                       "parameters": t.input_schema}}
-                     for t in (await mcp.list_tools()).tools]
+            global _tools
+            if _tools is None:  # static schemas: one tools/list per process, not one per turn
+                _tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                                            "parameters": t.input_schema}}
+                          for t in (await mcp.list_tools()).tools]
+            tools = _tools
             while steps < MAX_STEPS:
                 steps += 1
                 text, calls, t0 = "", {}, time.time()
@@ -222,6 +226,7 @@ async def _call_tool(mcp: Client, messages: list[dict], call: dict, gate: bool =
     return reply(r.structured_content, False)
 
 
+_tools: Optional[list[dict]] = None
 OLD_TOOL_CHARS = 400  # tool results from earlier turns, as the model sees them
 
 

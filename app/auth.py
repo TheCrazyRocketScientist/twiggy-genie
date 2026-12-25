@@ -7,7 +7,9 @@ the REST API and the MCP endpoint.
 
 import hashlib
 import secrets
+import time
 import uuid
+from collections import deque
 from datetime import timedelta
 from typing import Optional
 
@@ -61,6 +63,16 @@ def revoke_token(session: Session, token: str) -> None:
         session.add(row)
 
 
+def per_minute_limit(recent: dict[uuid.UUID, deque], user_id: uuid.UUID, limit: int, message: str) -> None:
+    """In-memory sliding one-minute window per user (one uvicorn process, so no shared store is needed)."""
+    now, calls = time.monotonic(), recent.setdefault(user_id, deque())
+    while calls and now - calls[0] > 60:
+        calls.popleft()
+    if len(calls) >= limit:
+        raise HTTPException(429, message)
+    calls.append(now)
+
+
 def bearer_token(request: Request) -> str:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token:
@@ -74,4 +86,12 @@ def current_user(token: str = Depends(bearer_token), session: Session = Depends(
     if user is None:
         raise HTTPException(401, "invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
     return user
+
+
+def streaming_user(token: str = Depends(bearer_token),
+                   session: Session = Depends(get_session, scope="function")) -> User:
+    """current_user for streaming endpoints: the session closes before the response starts. With the default
+    request scope, every open chat stream or order-tracking tab held a pooled connection (pool of 10) for its
+    whole life."""
+    return current_user(token, session)
 
