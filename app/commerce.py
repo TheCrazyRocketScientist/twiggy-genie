@@ -158,8 +158,13 @@ def search_restaurants(
     matches: dict[str, list[DishOut]] = {}
     restaurants: dict[str, Restaurant] = {}
     for d, r in rows:
-        haystack = f"{d.name} {r.name} {r.cuisine}".lower()
-        if words and not all(w in haystack for w in words):
+        # A query naming a restaurant ("Tadka Cafe 73") matches its whole menu. Otherwise words are scored
+        # against dish name and cuisine only: restaurant names here don't reflect what they serve.
+        if words and all(w in r.name.lower() for w in words):
+            score = len(words)
+        else:
+            score = sum(w in f"{d.name} {r.cuisine}".lower() for w in words)
+        if words and not score:
             continue
         if cuisine and r.cuisine.lower() != cuisine.lower():
             continue
@@ -183,17 +188,20 @@ def search_restaurants(
         if not r.is_open and not include_closed:
             closed_matches.add(r.name)
             continue
-        matches.setdefault(r.id, []).append(_dish_out(d, profile, distance))
+        matches.setdefault(r.id, []).append((score, _dish_out(d, profile, distance)))
         restaurants[r.id] = r
 
-    results = []
-    for rid, dishes in matches.items():
+    # Any query word matches; dishes matching more of the words rank first.
+    results, best = [], {}
+    for rid, scored in matches.items():
         r = restaurants[rid]
-        dishes.sort(key=lambda x: (-x.rating, x.price))
+        scored.sort(key=lambda sd: (-sd[0], -sd[1].rating, sd[1].price))
+        dishes = [d for _, d in scored]
+        best[rid] = scored[0][0]
         out = _restaurant_out(r, profile, address)
         results.append(RestaurantMatch(**out.model_dump(), fastest_eta_minutes=min(x.eta_minutes for x in dishes),
                                        matching_dish_count=len(dishes), top_dishes=dishes[:dishes_per_restaurant]))
-    results.sort(key=lambda m: (not m.is_open, -m.rating, m.fastest_eta_minutes))
+    results.sort(key=lambda m: (-best[m.id], not m.is_open, -m.rating, m.fastest_eta_minutes))
 
     notes = _untracked_note(profile)
     if cuisine and not any(r.cuisine.lower() == cuisine.lower() for _, r in rows):
@@ -205,6 +213,9 @@ def search_restaurants(
     if closed_matches:
         notes.append(f"{len(closed_matches)} matching restaurant(s) are closed and cannot take orders: "
                      + ", ".join(sorted(closed_matches)) + ".")
+    if len(words) > 1 and results and max(best.values()) < len(words):
+        notes.append(f"No dish matches all of '{query}'; these match some of the words. "
+                     "Tell the user it is a partial match.")
     if not results:
         notes.append("No orderable dishes match. Explain why to the user and suggest relaxing a filter "
                      "or a different dish; never suggest a hidden dish.")

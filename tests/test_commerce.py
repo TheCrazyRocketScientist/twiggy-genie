@@ -100,6 +100,33 @@ def test_search_filters(db, user):
             assert d.price <= 300 and d.spice_level >= 3 and d.eta_minutes <= 40
 
 
+def test_search_matches_any_word_and_ranks_full_matches_first(db, user):
+    uid = user(diet="nonveg", allergens=[], city="Mumbai")  # Mumbai has chicken biryani
+    res = c.search_restaurants(db, uid, query="chicken biryani")
+    top = res.restaurants[0].top_dishes[0].name.lower()
+    assert "chicken" in top and "biryani" in top
+    assert not any("partial match" in n for n in res.notes)
+
+
+def test_restaurant_name_words_do_not_fake_a_dish_match(db, user):
+    uid = user(diet="nonveg", allergens=[], city="Delhi")  # "Biryani Express 93" serves no biryani
+    res = c.search_restaurants(db, uid, query="chicken biryani")
+    assert any("partial match" in n for n in res.notes)
+
+
+def test_search_by_restaurant_name(db, user):
+    uid = user(diet="veg", allergens=[], city="Bengaluru")
+    res = c.search_restaurants(db, uid, query="Tadka Cafe 73")
+    assert res.restaurants[0].id == "R073"
+
+
+def test_search_flags_partial_matches(db, user):
+    uid = user(diet="nonveg", allergens=[], city="Pune")  # Pune has no biryani at all
+    res = c.search_restaurants(db, uid, query="chicken biryani")
+    assert res.restaurants and all("biryani" not in d.name.lower() for r in res.restaurants for d in r.top_dishes)
+    assert any("partial match" in n for n in res.notes)
+
+
 def test_search_returns_sanitised_descriptions(db, user):
     uid = user(diet="nonveg", allergens=[], city="Pune")
     res = c.search_restaurants(db, uid, query="Dosa House 41")
