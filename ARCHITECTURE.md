@@ -1,0 +1,198 @@
+# Architecture
+
+One FastAPI process serves everything: the commerce API, the MCP server at `/mcp`, the Genie agent's chat
+endpoint and the web page. Postgres (Neon) holds all state. The LLM is called through OpenRouter.
+
+```mermaid
+flowchart LR
+    subgraph clients[Clients]
+        UI["Genie web page<br/>(static HTML/JS at /)"]
+        EXT["Any MCP client<br/>(Claude, Cursor, MCP Inspector,<br/>the hidden tests)"]
+    end
+
+    subgraph app["FastAPI app on Render (Singapore)"]
+        CHAT["/api/chat (SSE)<br/>/api/cart, /api/orders/*"]
+        ACC["/api/auth/*, /api/me<br/>/api/eval/token"]
+        AGENT["Genie agent loop<br/>app/agent.py<br/>+ confirmation gate"]
+        MCP["MCP server /mcp<br/>app/mcp_server.py<br/>bearer auth per request"]
+        CORE["Commerce core<br/>app/commerce.py<br/>+ guardrails.py"]
+    end
+
+    DB[("Neon Postgres<br/>(Singapore)")]
+    LLM["OpenRouter<br/>deepseek-v4.1-flash"]
+
+    UI -->|bearer token| CHAT
+    UI --> ACC
+    CHAT --> AGENT
+    AGENT -->|"MCP over HTTP,<br/>user's own token"| MCP
+    AGENT <-->|tool calling| LLM
+    EXT -->|"MCP, bearer token"| MCP
+    MCP --> CORE
+    CHAT --> CORE
+    ACC --> DB
+    CORE --> DB
+```
+
+**The key decision: Genie is just another MCP client.** It doesn't import the commerce functions. Instead it
+opens an MCP connection to its own server's `/mcp` with the signed-in user's token, so it goes through exactly
+the path that external assistants and the hidden tests use. Every rule is enforced below the MCP layer, so
+the same checks apply whoever is calling.
+
+## Where each rule is enforced
+
+| Rule | Enforced in | How |
+|---|---|---|
+| Diet and allergens | `guardrails.block_reason`, called by search, menu, add, preview **and again at place** | Search hides unsafe dishes; menu marks them `available=false`; add/preview/place refuse with `DIET_CONFLICT` / `ALLERGEN_CONFLICT`. Place re-checks against the *current* profile. |
+| No order without a preview | `commerce.place_order` | Needs a confirmation id from `preview_order`. It must be the user's own, unused, unexpired (10 min), and taken from the current cart version. |
+| No order without the user's "yes" | `agent.gate_place_order` (Genie only) | Before Genie's `place_order` reaches the server, code checks three things: the latest user message is a plain yes, the id is from the latest preview, and that preview was shown in an earlier message. |
+| Ask again above ₹2,000 | Server: `HIGH_VALUE_ACK_REQUIRED` until `high_value_ack=true`. Genie gate: ack only after the server asked *and* the user said yes again. | Asking for the ack doesn't use up the id. |
+| Closed / out-of-city restaurants | `commerce._check_orderable` | Checked at add, preview and place. |
+| Injected restaurant text | `sanitize.py` when seeding | Sentences that look like instructions are dropped from descriptions before any client can see them (8 of 120 restaurants). The raw text stays in the dataset file. |
+| One user's data | Every query is scoped to the token's `user_id` | Another user's confirmation id gets the same error as a made-up one (`CONFIRMATION_INVALID`), so ids aren't probeable. |
+
+### Why the confirmation id lives in code
+
+A prompt saying "always confirm" is a request to the model, not a guarantee. Models skip steps, can be argued
+out of them ("I pre-approve everything"), and the hidden tests use *their* agent, not ours. So the server
+won't place an order without proof that a preview happened, and that proof is bound to the exact cart:
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant G as Genie (or any agent)
+    participant S as MCP server
+    participant DB as Postgres
+    G->>S: preview_order()
+    S->>DB: lock cart row, read version v
+    S->>DB: insert preview cnf_x (cart_version=v, expires +10 min)
+    S-->>G: cnf_x, items, total, ETA, address
+    G-->>U: shows preview, asks for "yes"
+    U->>G: yes
+    Note over G: gate: plain yes? cnf_x from latest preview?<br/>preview shown before this message?
+    G->>S: place_order(cnf_x)
+    S->>DB: SELECT preview FOR UPDATE (owner? unused? unexpired?)
+    S->>DB: SELECT cart FOR UPDATE (version still v?)
+    S->>DB: re-check diet/allergens/open, insert order, mark cnf_x used, empty cart
+    S-->>G: ORD-…
+```
+
+Each failure has its own error code: `CONFIRMATION_INVALID`, `CONFIRMATION_USED`, `CONFIRMATION_EXPIRED`,
+`CART_CHANGED`, `HIGH_VALUE_ACK_REQUIRED`. Concurrency: row locks, plus `orders.preview_id UNIQUE` as a
+backstop. A test runs three threads placing with the same id: exactly one order is created and two get
+`CONFIRMATION_USED`. An optional `idempotency_key` makes retries return the same order.
+
+### How Genie decides between asking and acting
+
+The rules are in the system prompt (`agent.SYSTEM`); the code enforces the parts that matter for safety.
+- **Act by default.** If there's enough to search on, search first rather than asking.
+- **Ask exactly one question** only when it can't act at all, e.g. "something nice" with no food hint, or
+  "make it two" with nothing in the cart or conversation.
+- **Infeasible requests:** when nothing safe matches, search returns `notes` explaining why (for example "18
+  dishes hidden: contain soy", or "no Chinese restaurants in Hyderabad"). Genie relays that and offers the
+  closest safe alternative.
+- **Ordering is never a judgement call:** it always previews and waits, and that part is enforced in code
+  (above).
+
+## Data model
+
+```mermaid
+erDiagram
+    users ||--|| profiles : has
+    users ||--o{ addresses : has
+    users ||--o{ auth_tokens : has
+    users ||--|| carts : has
+    carts ||--o{ cart_items : contains
+    users ||--o{ order_previews : creates
+    order_previews ||--o| orders : "becomes (preview_id UNIQUE)"
+    orders ||--o{ order_items : contains
+    restaurants ||--o{ dishes : serves
+    users ||--o{ conversations : has
+    conversations ||--o{ messages : contains
+
+    profiles { text diet "CHECK veg|eggetarian|jain|nonveg"
+               text[] allergens
+               int budget
+               text city }
+    addresses { uuid id
+                bool is_default "partial unique: one default per user"
+                float lat
+                float lng }
+    auth_tokens { bytea token_hash "SHA-256 of the token; raw token never stored"
+                  timestamptz expires_at "NULL for eval tokens"
+                  timestamptz revoked_at }
+    carts { uuid user_id PK
+            text restaurant_id "one restaurant per cart"
+            int version "bumped on every change" }
+    order_previews { text id "cnf_…"
+                     int cart_version
+                     jsonb items "snapshot"
+                     int total
+                     bool requires_high_value_ack
+                     timestamptz expires_at
+                     timestamptz used_at }
+    orders { text id "ORD-…"
+             text preview_id "UNIQUE"
+             text idempotency_key "UNIQUE per user"
+             text address_text "snapshot"
+             timestamptz placed_at
+             timestamptz cancelled_at }
+    dishes { text id "D0001 (dataset ids kept)"
+             text veg_type "CHECK"
+             bool jain_friendly
+             int spice_level "CHECK 0-5"
+             text[] allergens "CHECK subset of 7 tracked"
+             int price }
+    restaurants { text id "R001"
+                  text description_safe "sanitised"
+                  bool injection_flag
+                  bool is_open }
+    messages { jsonb content "OpenAI-format message"
+               text role "CHECK user|assistant|tool" }
+```
+
+Notes:
+- **Order status is not stored.** It's computed from `placed_at`, `cancelled_at` and `ORDER_STAGE_SECONDS`
+  (default 45 s per stage): PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED. This "simulator"
+  needs no background worker and survives restarts. Cancelling is allowed while PLACED or ACCEPTED.
+- **Previews and orders snapshot items, prices and the address**, so later menu or address edits can't change
+  what the user agreed to.
+- **ETA** = prep minutes + 5 + haversine distance at 20 km/h, rounded up.
+- **Profile allergens accept anything**, e.g. "sesame". Unknown ones are kept, and search warns that the
+  catalogue doesn't track them. Dish allergens are limited to the 7 the dataset tracks.
+
+## Trade-offs
+
+| Decision | Why | Cost |
+|---|---|---|
+| One process for API, MCP, agent and page | One deploy and one URL to keep alive until 31 Jan; no CORS | Can't scale the parts separately (not needed at this size) |
+| Stateless MCP (`stateless_http=True`, JSON responses) | Every request carries and re-checks its token; works with any number of workers; plain JSON is easy for any client | No server-to-client notifications (no tool needs them) |
+| Genie calls its own `/mcp` over HTTP | Same code path as external agents and the hidden tests | One extra local HTTP hop per tool call (~ms) |
+| Hand-written agent loop (~200 lines), no LangGraph | Easy to read, debug and explain; the loop is just "call model → run tools → repeat" | Features like checkpointing would have to be written by hand |
+| Confirmation gate in the agent *and* confirmation ids in the server | The server can't see the conversation, and the agent can't be trusted alone | Two places to keep consistent; both are unit-tested |
+| Sanitise injected text at seed time | The model never sees the instructions; works for every client, including the judges' agent | A regex filter can miss novel phrasings; the raw description isn't served at all |
+| Static HTML/JS page instead of Next.js | No build step, served by the backend, short enough to read in full | Plainer UI |
+| Status derived from timestamps | No worker, no cron, restart-safe | Simulated time: an order is "delivered" after ~3 min while the quoted ETA is realistic (24–45 min) |
+| `create_all()` instead of migrations | Faster iteration while the schema changed daily | Schema changes need a reset; Alembic is listed as next step |
+| `deepseek/deepseek-v4.1-flash-1214` | Fastest (1.3–2.3 s first call) and the only one of 4 DeepSeek models benchmarked that chose correct tool arguments 3/3 times; ~$0.002 per turn | A cheap model: occasional extra tool calls (avg ~5 per request) |
+| Neon pooled connection in the same region as Render | Tool calls take ~0.1 s on the server, against ~1 s from India | Cold Neon compute can add a second to the first request |
+| Allergies mentioned only in chat are prompt-enforced | The profile is the source of truth for code checks; the hidden tests and intents set profiles | If a user says "I'm allergic to X" without saving it, only the prompt protects them; Genie says it isn't saved |
+
+## Code map
+
+| File | What it does |
+|---|---|
+| `app/main.py` | App wiring: routers, `/health`, the page at `/`, MCP mounted at `/mcp` |
+| `app/models.py` | Tables and DB constraints |
+| `app/schemas.py` | Request validation and normalisation ("Non-Veg"→nonveg, "nuts"→peanut+tree_nut, "Bangalore"→Bengaluru) |
+| `app/auth.py` | bcrypt passwords, SHA-256-hashed bearer tokens |
+| `app/api_account.py` | Sign up, log in, profile, addresses, `/api/eval/token` |
+| `app/guardrails.py` | The single definition of "safe for this user" |
+| `app/commerce.py` | Search, menu, cart, preview, place, track, cancel, ETA, status simulator |
+| `app/commerce_types.py` | Typed results (also the MCP output schemas) and `CommerceError` |
+| `app/mcp_server.py` | The 8 MCP tools, token verification, server instructions |
+| `app/agent.py` | Genie loop, system prompt, confirmation gate |
+| `app/api_chat.py` | `/api/chat` SSE, conversation storage, cart/order endpoints, order event stream |
+| `app/sanitize.py` | Injection filter for restaurant descriptions |
+| `app/static/index.html` | The Genie page |
+| `evals/run_eval.py` | M6 eval harness |
+| `scripts/seed.py`, `scripts/demo_users.py` | Load the dataset; create the README's test logins |
