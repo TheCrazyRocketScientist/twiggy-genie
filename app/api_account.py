@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.auth import WEB_TOKEN_TTL, bearer_token, current_user, hash_password, issue_token, revoke_token, verify_password
+from app.constants import ALLERGENS, DIETS, LOCALITIES
 from app.db import get_session
 from app.models import Address, Cart, Profile, User, utcnow
 from app.schemas import (
@@ -94,6 +95,12 @@ def eval_token(body: EvalTokenIn, session: Session = Depends(get_session)):
     token = issue_token(session, user.id, ttl=None)
     session.commit()
     return TokenOut(token=token)
+
+
+@router.get("/meta")
+def meta():
+    """Choices for the sign-up and profile forms."""
+    return {"diets": DIETS, "allergens": ALLERGENS, "cities": {c: list(locs) for c, locs in LOCALITIES.items()}}
 
 
 @router.get("/me", response_model=MeOut)

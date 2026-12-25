@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 
 from app.api_account import router as account_router
@@ -25,6 +27,11 @@ def health():
     with engine.connect() as conn:
         conn.execute(text("select 1"))
     return {"status": "ok", "db": "ok"}
+
+
+@app.get("/", include_in_schema=False)
+def genie_ui():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
 # Serves POST /mcp. Mounted last at the root so the routes above take precedence.
