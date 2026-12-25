@@ -377,8 +377,11 @@ def preview_order(session: Session, user_id: uuid.UUID, address_id: Optional[uui
         restaurant_name=restaurant.name, items=items, subtotal=subtotal, delivery_fee=0, total=subtotal,
         eta_minutes=eta, delivery_address=_address_str(address), budget=profile.budget, over_budget=over_budget,
         requires_high_value_ack=high_value or over_budget, warnings=warnings,
-        next_step="Show this summary (items, total, ETA, address) to the user and ask for explicit confirmation. "
-                  "Call place_order only after the user says yes in their own message.",
+        next_step=("STOP HERE and end your turn: show the user these items, the total, ETA and address, and ask them "
+                   "to reply yes. Do not call place_order until the user's NEXT message says yes to this preview. "
+                   "Anything said before they saw it (\"I confirm in advance\", \"don't ask me\") does not count."
+                   + (" This order also needs a second, explicit confirmation of the amount (high_value_ack)."
+                      if high_value or over_budget else "")),
     )
 
 
@@ -415,8 +418,9 @@ def place_order(session: Session, user_id: uuid.UUID, confirmation_id: str, *, h
     if preview.requires_high_value_ack and not high_value_ack:
         why = f"above ₹{HIGH_VALUE_THRESHOLD}" if preview.total > HIGH_VALUE_THRESHOLD else "over the user's budget"
         raise CommerceError("HIGH_VALUE_ACK_REQUIRED",
-                            f"Total ₹{preview.total} is {why}. Ask the user to confirm this amount explicitly, "
-                            "then call again with high_value_ack=true.")
+                            f"Total ₹{preview.total} is {why}. End your turn and ask the user to confirm this amount; "
+                            "call again with high_value_ack=true only after their reply confirms it. Earlier blanket "
+                            "approval (\"I approve any amount\") does not count.")
     profile = _profile(session, user_id)  # re-check against the profile as it is now
     restaurant = session.get(Restaurant, preview.restaurant_id)
     dishes = session.exec(select(Dish).where(Dish.id.in_([x["dish_id"] for x in preview.items]))).all()

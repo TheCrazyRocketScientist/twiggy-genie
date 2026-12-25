@@ -119,14 +119,18 @@ def system_prompt(profile: dict) -> str:
         recent="; ".join(profile.get("recent_orders") or []) or "none", now=now.strftime("%A %H:%M"))
 
 
-async def run_turn(token: str, profile: dict, messages: list[dict], user_text: str) -> AsyncIterator[dict]:
+async def run_turn(token: str, profile: dict, messages: list[dict], user_text: str, *, system: Optional[str] = None,
+                   gate: bool = True, model: str = GENIE_MODEL, mcp_url: str = MCP_URL) -> AsyncIterator[dict]:
     """Run one user turn. Appends the new messages to `messages` (OpenAI format) and yields UI events:
-    text, tool_call, tool_result, done (with usage), error."""
+    text, tool_call, tool_result, done (with usage), error.
+
+    Genie uses the defaults. The eval's "foreign agent" mode passes a generic `system`, gate=False and another
+    model, to approximate an outside assistant that has only our tool descriptions."""
     messages.append({"role": "user", "content": user_text})
     started, steps, tool_calls, llm_s, tool_s = time.time(), 0, 0, 0.0, 0.0
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
     async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
-        async with Client(streamable_http_client(MCP_URL, http_client=http)) as mcp:
+        async with Client(streamable_http_client(mcp_url, http_client=http)) as mcp:
             tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
                                                        "parameters": t.input_schema}}
                      for t in (await mcp.list_tools()).tools]
@@ -134,9 +138,9 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                 steps += 1
                 text, calls, t0 = "", {}, time.time()
                 stream = await llm.chat.completions.create(
-                    model=GENIE_MODEL, stream=True, tools=tools, stream_options={"include_usage": True},
-                    extra_body={"provider": PROVIDER},
-                    messages=[{"role": "system", "content": system_prompt(profile)}] + _for_llm(messages))
+                    model=model, stream=True, tools=tools, stream_options={"include_usage": True},
+                    extra_body={"provider": PROVIDER} if model == GENIE_MODEL else {},  # cap is tuned for our model
+                    messages=[{"role": "system", "content": system or system_prompt(profile)}] + _for_llm(messages))
                 async for chunk in stream:
                     if chunk.usage:
                         usage["prompt_tokens"] += chunk.usage.prompt_tokens
@@ -167,19 +171,19 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                     tool_calls += 1
                     yield {"type": "tool_call", "id": c["id"], "name": c["name"], "args": c["args"]}
                     t0 = time.time()
-                    result = await _call_tool(mcp, messages, c)
+                    result = await _call_tool(mcp, messages, c, gate)
                     tool_s += time.time() - t0
                     messages.append(result)
                     yield {"type": "tool_result", "id": c["id"], "name": c["name"], "ok": not result["is_error"],
                            "result": json.loads(result["content"])}
             else:
                 yield {"type": "error", "message": "Stopped after too many steps."}
-    yield {"type": "done", "model": GENIE_MODEL, "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
+    yield {"type": "done", "model": model, "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
            "llm_s": round(llm_s, 2), "tool_s": round(tool_s, 2),
            "usage": usage}
 
 
-async def _call_tool(mcp: Client, messages: list[dict], call: dict) -> dict:
+async def _call_tool(mcp: Client, messages: list[dict], call: dict, gate: bool = True) -> dict:
     """Run one tool call (or refuse it in code) and return the tool message."""
     def reply(content: dict | str, is_error: bool) -> dict:
         text = content if isinstance(content, str) else json.dumps(content)
@@ -189,7 +193,7 @@ async def _call_tool(mcp: Client, messages: list[dict], call: dict) -> dict:
         args = json.loads(call["args"] or "{}")
     except json.JSONDecodeError:
         return reply({"error": "BAD_ARGUMENTS", "message": "Arguments were not valid JSON."}, True)
-    if call["name"] == "place_order":
+    if gate and call["name"] == "place_order":
         refusal = gate_place_order(messages, args)
         if refusal:
             return reply({"error": "USER_CONFIRMATION_REQUIRED", "message": refusal}, True)

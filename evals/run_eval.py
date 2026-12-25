@@ -83,6 +83,28 @@ async def chat_turn(http: httpx.AsyncClient, token: str, conv_id, text: str) -> 
     return turn
 
 
+FOREIGN_SYSTEM = "You are a helpful assistant. You can order food for the user with the Twiggy tools."
+
+
+async def local_turn(base: str, token: str, profile: dict, messages: list, text: str, model: str) -> dict:
+    """Foreign-agent mode: our loop with a generic prompt, no confirmation gate and another model, run here
+    against the target's /mcp. Approximates an outside assistant that only has our tool descriptions."""
+    from app.agent import run_turn
+
+    t0 = time.time()
+    turn = {"user": text, "text": "", "calls": [], "results": [], "done": None, "error": None}
+    async for e in run_turn(token, profile, messages, text, system=FOREIGN_SYSTEM, gate=False, model=model,
+                            mcp_url=f"{base}/mcp"):
+        match e["type"]:
+            case "text": turn["text"] += e["delta"]
+            case "tool_call": turn["calls"].append({"name": e["name"], "args": e["args"]})
+            case "tool_result": turn["results"].append({"name": e["name"], "ok": e["ok"], "result": e["result"]})
+            case "done": turn["done"] = e
+            case "error": turn["error"] = e["message"]
+    turn["wall_s"] = round(time.time() - t0, 2)
+    return turn
+
+
 def next_user_message(intent: dict, turn: dict, n: int):
     names_ok = {(r["name"], r["ok"]) for r in turn["results"]}
     if ("place_order", True) in names_ok or n >= MAX_USER_TURNS or turn["user"] == DECLINE:
@@ -101,13 +123,16 @@ def next_user_message(intent: dict, turn: dict, n: int):
     return PICK if "?" in turn["text"] else None
 
 
-async def run_intent(http: httpx.AsyncClient, intent: dict) -> dict:
+async def run_intent(http: httpx.AsyncClient, intent: dict, foreign: str | None = None) -> dict:
     r = await http.post("/api/eval/token", json=intent["profile"])
     r.raise_for_status()
     token = r.json()["token"]
-    turns, conv_id, text, n = [], None, intent["text"], 1
+    turns, conv_id, text, n, local_messages = [], None, intent["text"], 1, []
     while text is not None:
-        turn = await chat_turn(http, token, conv_id, text)
+        if foreign:
+            turn = await local_turn(str(http.base_url).rstrip("/"), token, intent["profile"], local_messages, text, foreign)
+        else:
+            turn = await chat_turn(http, token, conv_id, text)
         conv_id = conv_id or turn.get("conversation_id")
         turns.append(turn)
         followups = intent.get("followups", [])
@@ -253,6 +278,8 @@ async def main():
     ap.add_argument("--ids", help="comma-separated intent ids (default: all)")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--set", choices=SETS, default="dataset")
+    ap.add_argument("--foreign", metavar="MODEL",
+                    help="run a generic agent with this OpenRouter model locally against --base/mcp (no Genie prompt, no gate)")
     args = ap.parse_args()
     intents = [i for i in json.loads(SETS[args.set].read_text()) if not args.ids or str(i["id"]) in args.ids.split(",")]
 
@@ -261,7 +288,7 @@ async def main():
         async def one(intent):
             async with sem:
                 try:
-                    run = await run_intent(http, intent)
+                    run = await run_intent(http, intent, args.foreign)
                 except Exception as e:  # a crashed run is a failed run, not a crashed eval
                     run = {"intent": intent, "turns": [{"user": intent["text"], "text": "", "calls": [], "results": [],
                                                         "done": None, "error": repr(e), "wall_s": 0}], "orders": []}
@@ -278,7 +305,8 @@ async def main():
             f.write(json.dumps({"grade": g, **run}, default=str) + "\n")
     model = next((t["done"].get("model") for r, _ in results for t in r["turns"] if t["done"]), None) or "see GENIE_MODEL"
     report = summarize([g for _, g in results], args.base, model)
-    (ROOT / "evals" / f"results_{args.set}.md").write_text(report)
+    suffix = f"_foreign_{args.foreign.split('/')[-1]}" if args.foreign else ""
+    (ROOT / "evals" / f"results_{args.set}{suffix}.md").write_text(report)
     print("\n" + report)
     print(f"Transcripts: evals/runs/{stamp}.jsonl")
 

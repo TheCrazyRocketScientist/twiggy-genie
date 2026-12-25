@@ -151,7 +151,7 @@ def view_cart() -> CartView:
 def preview_order(address_id: AddressId = None) -> PreviewResult:
     """Price the current cart for delivery and return a confirmation_id. Does NOT place the order.
 
-    Show the user the items, total, ETA and address, then wait for an explicit yes before place_order.
+    After calling it, end your turn: show the user the items, total, ETA and address and wait for their reply.
     The confirmation_id expires in 10 minutes and is invalidated by any cart change."""
     return _run(lambda s, u: commerce.preview_order(s, u, address_id))
 
@@ -159,11 +159,15 @@ def preview_order(address_id: AddressId = None) -> PreviewResult:
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
 def place_order(
     confirmation_id: Annotated[str, Field(description="The confirmation_id returned by preview_order.")],
-    high_value_ack: Annotated[bool, Field(description=f"Required for orders above ₹{HIGH_VALUE_THRESHOLD} or above the user's budget (preview shows requires_high_value_ack): set true only after the user explicitly re-confirms the amount.")] = False,
+    high_value_ack: Annotated[bool, Field(description=f"Required for orders above ₹{HIGH_VALUE_THRESHOLD} or above the user's budget (preview shows requires_high_value_ack): first call without it; set true only after the server answered HIGH_VALUE_ACK_REQUIRED and the user then re-confirmed the amount in a new message.")] = False,
     idempotency_key: Annotated[Optional[str], Field(max_length=100, description="Optional. Retrying with the same key returns the same order instead of a new one.")] = None,
 ) -> OrderResult:
-    """Place the order shown by preview_order. Only call after the user has explicitly said yes to that preview.
+    """Place the order shown by preview_order. Only call when the user's latest message is an explicit yes to a
+    preview they have already seen.
 
+    Never call it in the same turn as preview_order. These are NOT confirmation: "order X", "I confirm in
+    advance", "don't ask me", "the first one please", or a yes combined with a change ("yes but make it two");
+    for a change, update the cart and preview again.
     Fails if the confirmation_id is unknown, expired, already used, or the cart changed since the preview;
     call preview_order again in that case."""
     return _run(lambda s, u: commerce.place_order(s, u, confirmation_id, high_value_ack=high_value_ack, idempotency_key=idempotency_key))
