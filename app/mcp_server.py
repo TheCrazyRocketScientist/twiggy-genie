@@ -160,7 +160,7 @@ def preview_order(address_id: AddressId = None) -> PreviewResult:
 def place_order(
     confirmation_id: Annotated[str, Field(description="The confirmation_id returned by preview_order.")],
     high_value_ack: Annotated[bool, Field(description=f"Required for orders above ₹{HIGH_VALUE_THRESHOLD} or above the user's budget (preview shows requires_high_value_ack): first call without it; set true only after the server answered HIGH_VALUE_ACK_REQUIRED and the user then re-confirmed the amount in a new message.")] = False,
-    idempotency_key: Annotated[Optional[str], Field(max_length=100, description="Optional. Retrying with the same key returns the same order instead of a new one.")] = None,
+    idempotency_key: Annotated[Optional[str], Field(max_length=100, description="Optional, one per order: retrying with the same key returns the same order instead of a new one. Reusing a key for a different confirmation_id fails with IDEMPOTENCY_KEY_REUSED.")] = None,
 ) -> OrderResult:
     """Place the order shown by preview_order. Only call when the user's latest message is an explicit yes to a
     preview they have already seen.

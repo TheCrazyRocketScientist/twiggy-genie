@@ -189,3 +189,13 @@ def test_dishes_table_survives_injection_attempt(client, eval_user):
     tok = eval_user()
     call(client, tok, "search_restaurants", query="'; DROP TABLE dishes; --")
     assert not call(client, tok, "get_menu", restaurant_id="R001")[0]
+
+
+
+def test_idempotency_key_reused_for_a_new_order_is_an_error_not_the_old_order(client, eval_user):
+    tok = eval_user(diet="veg", allergens=[], city="Bengaluru", budget=None)
+    p1 = _preview(client, tok, "D1201")
+    _, first = call(client, tok, "place_order", confirmation_id=p1["confirmation_id"], idempotency_key="order")
+    p2 = _preview(client, tok, "D1201")
+    err, body = call(client, tok, "place_order", confirmation_id=p2["confirmation_id"], idempotency_key="order")
+    assert err and body["error"] == "IDEMPOTENCY_KEY_REUSED" and first["order_id"] in body["message"]
