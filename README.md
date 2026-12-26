@@ -254,6 +254,10 @@ uv run uvicorn app.main:app --reload
 open http://localhost:8000
 ```
 
+To step through the code, open the folder in VS Code and press **F5** ("Server (debug)" in
+`.vscode/launch.json`, port 8010). Genie's MCP calls go to the same process, so a breakpoint in
+`agent.gate_place_order` or `commerce.place_order` stops on a real chat turn.
+
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | Postgres URL (Neon pooled URL recommended) |

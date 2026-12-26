@@ -1,0 +1,26 @@
+{
+  // F5 in VS Code. Needs the Python extension with .venv selected as the interpreter.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Server (debug)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["app.main:app", "--port", "8010"],
+      // PORT also sets MCP_URL, so Genie's tool calls go to this same process and hit your breakpoints.
+      "env": { "PORT": "8010" },
+      "envFile": "${workspaceFolder}/.env",
+      "justMyCode": true
+    },
+    {
+      "name": "Tests: current file",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q", "${file}"],
+      "envFile": "${workspaceFolder}/.env",
+      "justMyCode": true
+    }
+  ]
+}
