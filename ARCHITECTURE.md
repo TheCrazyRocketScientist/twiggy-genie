@@ -44,12 +44,12 @@ the same checks apply whoever is calling.
 |---|---|---|
 | Diet and allergens | `guardrails.block_reason`, called by search, menu, add, preview **and again at place** | Search hides unsafe dishes; menu marks them `available=false`; add/preview/place refuse with `DIET_CONFLICT` / `ALLERGEN_CONFLICT`. Place re-checks against the *current* profile. In a group order, `commerce._portion_blocks` checks each portion against the person who eats it (see below). |
 | No order without a preview | `commerce.place_order` | Needs a confirmation id from `preview_order`. It must be the user's own, unused, unexpired (10 min), and taken from the current cart version. |
-| No order without the user's "yes" | `agent.gate_place_order` (Genie only) | Before Genie's `place_order` reaches the server, code checks three things: the latest user message is a plain yes, the id is from the latest preview, and that preview was shown in an earlier message. |
+| No order without the user's "yes" | `agent.gate_place_order` (Genie only) | Before Genie's `place_order` reaches the server, code checks three things: the latest user message is a plain yes, the id is from the latest preview, and that preview was shown in an earlier message. A number in the yes counts only if it is the preview total: "yes ₹272" confirms, "yes 2" is a change. |
 | Ask again above ₹2,000 or above the user's budget | Server: `HIGH_VALUE_ACK_REQUIRED` until `high_value_ack=true`. Genie gate: ack only after the server asked *and* the user said yes again. | Asking for the ack doesn't use up the id. |
 | Closed / out-of-city restaurants | `commerce._check_orderable` | Checked at add, preview and place. |
 | Injected restaurant text | `sanitize.py` when seeding | Sentences that look like instructions are dropped from descriptions before any client can see them (8 of 120 restaurants). The raw text stays in the dataset file. |
 | One user's data | Every query is scoped to the token's `user_id` | Another user's confirmation id gets the same error as a made-up one (`CONFIRMATION_INVALID`), so ids aren't probeable. |
-| Model spend (denial-of-wallet) | `api_chat._check_limits`, `api_voice._limit` | `/api/chat` refuses before any model call above 10 turns/min per user or past the daily budget (`CHAT_DAILY_BUDGET_USD`); voice endpoints are limited to 20 calls/min per user. Eval tokens need no login, so this is what protects the API keys. |
+| Model spend (denial-of-wallet) | `api_chat._check_limits`, `api_voice._limit` | `/api/chat` refuses before any model call above 10 turns/min per user or past the daily budget (`CHAT_DAILY_BUDGET_USD`). Spend is added after every model call, so a turn cut short by a disconnect still counts. Voice is limited to 20 calls/min per user and `VOICE_DAILY_CALLS` a day in total. Eval tokens need no login, so the global caps are what bound spend; per-user limits alone do not. |
 | "Nothing exists" claims | `commerce.search_restaurants` | When a query/cuisine search finds nothing, it reruns with only the other filters and names concrete alternatives in `notes`, so no client concludes "nothing under ₹150" when only the dish name failed. |
 
 ### Group orders (bonus)
@@ -107,7 +107,8 @@ sequenceDiagram
 Each failure has its own error code: `CONFIRMATION_INVALID`, `CONFIRMATION_USED`, `CONFIRMATION_EXPIRED`,
 `CART_CHANGED`, `HIGH_VALUE_ACK_REQUIRED`. Concurrency: row locks, plus `orders.preview_id UNIQUE` as a
 backstop. A test runs three threads placing with the same id: exactly one order is created and two get
-`CONFIRMATION_USED`. An optional `idempotency_key` makes retries return the same order.
+`CONFIRMATION_USED`. An optional `idempotency_key` makes retries return the same order; the same key with a
+different confirmation id is refused with `IDEMPOTENCY_KEY_REUSED` instead of reporting the old order as new.
 
 ### How Genie decides between asking and acting
 

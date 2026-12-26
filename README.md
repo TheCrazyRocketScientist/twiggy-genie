@@ -73,7 +73,8 @@ For clients that take a URL plus headers (e.g. Cursor's `mcp.json`), use `"url":
 
 Errors come back as `isError` results with JSON `{"error": CODE, "message": ...}`. Examples:
 `CONFIRMATION_INVALID`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_USED`, `CART_CHANGED`,
-`HIGH_VALUE_ACK_REQUIRED`, `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`, `OUT_OF_DELIVERY_AREA`.
+`HIGH_VALUE_ACK_REQUIRED`, `IDEMPOTENCY_KEY_REUSED`, `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED`,
+`OUT_OF_DELIVERY_AREA`.
 
 ---
 
@@ -325,3 +326,14 @@ December. Commits co-written with it carry a `Co-Authored-By: Claude` trailer.
   - Every deploy was smoke-tested against the live URL with the official MCP client and MCP Inspector.
   - The UI was driven end to end in a headless browser.
   - Eval failures were read transcript by transcript before changing anything.
+- **Code reviews (25–26 December).** Two AI review passes over the whole codebase, not just the latest diff:
+  - A cleanup pass (Claude Code `/simplify`: reuse, simplification, efficiency, altitude). About 40
+    findings; the behaviour-preserving ones were applied. One suggestion was wrong: it removed a check that
+    looked redundant, which crashed the cart panel while hosting a group. The two-browser test caught it.
+    Larger redesigns (group-portion storage, structural truncation of old tool results) were left for after
+    the deadline, because each changes behaviour and needs an eval first.
+  - A bug pass (Claude Code `/code-review`). 10 findings, each checked against the code before fixing, each
+    fix with a test that fails on the old code. The ones that mattered most: "yes 2" passed the confirmation
+    gate; a reused `idempotency_key` reported an old order as newly placed; `""` as a key blocked every later
+    order; a client disconnect skipped the spend count. A per-IP limit on `/api/eval/token` was planned, then
+    dropped because it could block the judges' harness; total voice spend is capped instead.
