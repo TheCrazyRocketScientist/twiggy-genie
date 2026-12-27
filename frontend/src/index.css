@@ -17,3 +17,7 @@ body { @apply bg-stone-100 text-ink antialiased; }
 /* Genie's replies (rendered from minimal markdown) */
 .prose-chat ul { @apply my-1.5 list-disc space-y-0.5 pl-5; }
 .prose-chat b { @apply font-semibold; }
+.prose-chat b { @apply text-ink; }
+.prose-chat .price { @apply font-semibold text-brand-700; }
+.prose-chat .eta { @apply rounded-full bg-emerald-50 px-1.5 py-px text-[0.85em] font-medium text-emerald-700; }
+.prose-chat li::marker { @apply text-brand-500; }
