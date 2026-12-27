@@ -4,13 +4,11 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
 
 from app.api_account import router as account_router
 from app.api_chat import router as chat_router
 from app.api_groups import router as groups_router
 from app.api_voice import router as voice_router
-from app.db import engine
 from app.mcp_server import mcp, mcp_app
 
 
@@ -29,9 +27,9 @@ app.include_router(voice_router)
 
 @app.get("/health")
 def health():
-    with engine.connect() as conn:
-        conn.execute(text("select 1"))
-    return {"status": "ok", "db": "ok"}
+    # No database query: Render checks this every few seconds, which would keep Neon's compute from ever
+    # scaling to zero and use up the free plan's monthly compute hours. The pool's pre-ping covers the database.
+    return {"status": "ok"}
 
 
 STATIC = Path(__file__).parent / "static"  # the React app, built from frontend/ (npm run build)
