@@ -5,7 +5,7 @@ import { CartCard, createGroup, GroupCard, OrderCard, ProfileCard } from './comp
 import { Button } from './components/ui'
 import { api, authHeader, errText, getToken, rupees, setToken, setUnauthorizedHandler, sseEvents, statusText } from './lib/api'
 import type { Cart, Group, Me, Meta, Msg, Order, Part, ToolPart } from './lib/types'
-import { icon, type Context } from './lib/context'
+import { icon, useIndiaTime, type Context } from './lib/context'
 import { useVoice } from './lib/useVoice'
 
 const CART_TOOLS = new Set(['add_to_cart', 'preview_order', 'place_order', 'view_cart'])
@@ -180,6 +180,7 @@ export default function App() {
 }
 
 function ProfileChips({ me, ctx }: { me: Me; ctx: Context | null }) {
+  const { time } = useIndiaTime()
   const chip = 'hidden md:inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium'
   return (
     <div id="profileChip" className="ml-2 flex items-center gap-1.5">
@@ -188,7 +189,7 @@ function ProfileChips({ me, ctx }: { me: Me; ctx: Context | null }) {
       <span className={`${chip} ${me.allergens.length ? 'bg-amber-50 text-amber-800' : 'bg-stone-100 text-stone-600'}`}>
         {me.allergens.length ? `no ${me.allergens.join(', ').replaceAll('_', ' ')}` : 'no allergies'}
       </span>
-      <span id="weatherChip" className={`${chip} bg-stone-100 text-stone-600`}>{ctx ? `${icon(ctx)} ${ctx.weather ? `${ctx.weather.temp_c}°C · ` : ''}` : '📍 '}{me.city}</span>
+      <span id="weatherChip" className={`${chip} bg-stone-100 text-stone-600`}>{ctx ? `${icon(ctx)} ${ctx.weather ? `${ctx.weather.temp_c}°C · ` : ''}` : '📍 '}{me.city} · <span className="ml-1 tabular-nums">{time}</span></span>
       {me.budget ? <span className={`${chip} bg-stone-100 text-stone-600`}>budget {rupees(me.budget)}</span> : null}
     </div>
   )

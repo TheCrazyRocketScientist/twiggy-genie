@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+
 // Time of day and weather (from GET /api/context) -> greeting, icon, colours and suggestions for the page.
 // Genie's prompt gets the same facts, so the suggestions here match what Genie would recommend.
 
@@ -53,4 +55,15 @@ export function suggestions(c: Context | null): [string, string][] {
   out.push(...(c ? BY_TIME[c.part_of_day] : [['🌶️', 'Something spicy under ₹300 that arrives in 30 minutes'], ['🥗', "What's good for a light lunch?"]] as [string, string][]))
   out.push(['📦', 'Track my order'], ['🛒', 'Show my cart'])
   return out.slice(0, 4)
+}
+
+// The current time in India (all cities in the catalogue are on IST), refreshed every 30 s.
+
+const fmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
+const day = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'short' })
+
+export function useIndiaTime() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(t) }, [])
+  return { time: fmt.format(now).toUpperCase(), date: day.format(now) }
 }

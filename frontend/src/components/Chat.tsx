@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { md } from '../lib/md'
 import type { Msg } from '../lib/types'
 import type { VoicePhase } from '../lib/useVoice'
-import { greeting, icon, suggestions, theme, weatherText, type Context } from '../lib/context'
+import { greeting, icon, suggestions, theme, useIndiaTime, weatherText, type Context } from '../lib/context'
 import { ToolCard } from './ToolCard'
 import { Button } from './ui'
 
@@ -101,14 +101,19 @@ function Message({ m, audio }: { m: Msg; audio: VoicePhase }) {
 }
 
 function Welcome({ onPick, ctx, picks }: { onPick: (s: string) => void; ctx: Context | null; picks: [string, string][] }) {
+  const { time, date } = useIndiaTime()
   return (
     <div className="mx-auto flex max-w-2xl flex-col items-center pt-4 text-center sm:pt-10">
       {ctx ? (
         <div id="contextBanner" className={`mb-6 flex w-full items-center gap-4 rounded-3xl bg-gradient-to-br p-5 text-left shadow-lg ${theme(ctx)}`}>
           <span className="text-5xl drop-shadow">{icon(ctx)}</span>
-          <div>
+          <div className="flex-1">
             <p className="text-xl font-bold">{greeting(ctx)}</p>
             <p className="text-sm opacity-90">{weatherText(ctx)}. Genie's suggestions below fit the time and the weather.</p>
+          </div>
+          <div id="clock" className="shrink-0 text-right">
+            <p className="text-2xl font-bold tabular-nums leading-tight">{time}</p>
+            <p className="text-xs opacity-80">{date} · IST</p>
           </div>
         </div>
       ) : <div className="mb-4 grid size-16 place-items-center rounded-3xl bg-brand-100 text-4xl">🧞</div>}
