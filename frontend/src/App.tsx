@@ -47,6 +47,7 @@ export default function App() {
     if (t) fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${t}` } })
     setToken(null); setTok(null); setMe(null); watching.current = null
     setCart(null); setGroup(null); setOrder(null); newChat()
+    localStorage.removeItem(GROUP) // the next account must not inherit this one's group; only an invite link sets it
   }, [])
   useEffect(() => setUnauthorizedHandler(logout), [logout])
   useEffect(() => { api<Meta>('/api/meta').then(setMeta) }, [])
