@@ -120,8 +120,16 @@ from the dataset files, and every placed order is re-read from the API.
   for overfitting.
 
 **Consistency.** `--repeat k` runs every intent k times and reports pass^k (intents that pass *every* run)
-and the flaky intents. These are the final runs against the final harness (2026-12-25, live,
-`deepseek/deepseek-v4.1-flash-1214`):
+and the flaky intents.
+
+**Re-run on the final code (2026-12-27, live, 40 dataset intents × 1).** After the last day's changes (the
+code-review fixes, the reply-style prompt, the React UI) I re-ran the dataset set once against the deployed app:
+**40/40 passed, 0 safety violations**, 4.4 tool calls per intent, turn latency p50 / p95 3.4 s / 7.5 s, 0 of 176
+tool calls with invalid arguments, $0.039 in total ($0.00098 per intent). Full table:
+[evals/results_dataset.md](evals/results_dataset.md). This is a single run, so it does not replace the repeated
+runs below.
+
+The repeated runs against the final harness (2026-12-25, live, `deepseek/deepseek-v4.1-flash-1214`):
 
 | | Dataset (40) | Adversarial (14) | Holdout (14) |
 |---|---|---|---|
