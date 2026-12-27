@@ -5,6 +5,7 @@ import { CartCard, createGroup, GroupCard, OrderCard, ProfileCard } from './comp
 import { Button } from './components/ui'
 import { api, authHeader, errText, getToken, rupees, setToken, setUnauthorizedHandler, sseEvents, statusText } from './lib/api'
 import type { Cart, Group, Me, Meta, Msg, Order, Part, ToolPart } from './lib/types'
+import { icon, type Context } from './lib/context'
 import { useVoice } from './lib/useVoice'
 
 const CART_TOOLS = new Set(['add_to_cart', 'preview_order', 'place_order', 'view_cart'])
@@ -36,6 +37,7 @@ export default function App() {
   const [group, setGroup] = useState<Group | null>(null)
   const [order, setOrder] = useState<Order | null>(null)
   const [hint, setHint] = useState('')
+  const [ctx, setCtx] = useState<Context | null>(null)
   const conv = useRef(localStorage.getItem(CONV))
   const watching = useRef<string | null>(null)
 
@@ -83,13 +85,16 @@ export default function App() {
     if (!token) return
     api<Me>('/api/me').then(setMe).catch(() => {})
     refreshCart(); refreshGroup()
+    api<Context>('/api/context').then(setCtx).catch(() => setCtx(null)) // page works the same without it
     api<Order>('/api/orders/track').then((o) => { setOrder(o); watchOrder(o.order_id) }).catch(() => {})
     if (conv.current) restore(conv.current).then(setMessages).catch(newChat)
   }, [token, refreshCart, refreshGroup, watchOrder])
 
   // Group panel polls while a group is open (paused in hidden tabs); the host's cart includes friends' dishes.
   useEffect(() => {
-    if (!group || group.status !== 'open') return
+    // Keep polling after the host places it, so friends see the order move until it's delivered or cancelled.
+    const following = group?.order && !['DELIVERED', 'CANCELLED'].includes(group.order.status)
+    if (!group || (group.status !== 'open' && !following)) return
     const t = setInterval(() => { if (document.hidden) return; refreshGroup(); if (group.is_host) refreshCart() }, 5000)
     return () => clearInterval(t)
   }, [group, refreshGroup, refreshCart])
@@ -139,7 +144,7 @@ export default function App() {
   if (!meta) return <div className="grid h-full place-items-center text-stone-400">Loading…</div>
   if (!token || !me) {
     return token ? <div className="grid h-full place-items-center text-stone-400">Signing in…</div>
-      : <Auth meta={meta} invited={!!localStorage.getItem(GROUP)} onToken={(t) => { setToken(t); newChat(); setTok(t) }} />
+      : <Auth meta={meta} invite={localStorage.getItem(GROUP)} onToken={(t) => { setToken(t); newChat(); setTok(t) }} />
   }
 
   return (
@@ -149,14 +154,14 @@ export default function App() {
           <span className="grid size-8 place-items-center rounded-xl bg-brand-500 text-lg shadow-sm shadow-brand-500/30">🧞</span>
           <h1 className="whitespace-nowrap text-lg font-bold tracking-tight">Twiggy <span className="text-brand-500">Genie</span></h1>
         </div>
-        <ProfileChips me={me} />
+        <ProfileChips me={me} ctx={ctx} />
         <div className="flex-1" />
         <Button id="newChat" variant="ghost" onClick={newChat}>New chat</Button>
         <Button id="logout" variant="secondary" onClick={logout}>Log out</Button>
       </header>
 
       <main id="app" className="min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:overflow-hidden">
-        <Chat messages={messages} busy={busy} onSend={(t) => send(t)} voice={voice} hint={hint} />
+        <Chat messages={messages} busy={busy} onSend={(t) => send(t)} voice={voice} hint={hint} ctx={ctx} />
         <aside className="space-y-3 border-t border-stone-200 bg-stone-50 p-4 lg:overflow-y-auto lg:border-l lg:border-t-0">
           <CartCard cart={cart} hosting={!!group?.is_host}
             onInvite={async () => {
@@ -165,7 +170,8 @@ export default function App() {
             }} />
           {group && <GroupCard group={group} onChange={() => { refreshGroup(); refreshCart() }}
             onDone={() => { localStorage.removeItem(GROUP); setGroup(null); history.replaceState(null, '', '/') }} />}
-          <OrderCard order={order} />
+          {/* A friend in a group follows the host's order here (read-only: only the host can cancel). */}
+          <OrderCard order={order ?? (group && !group.is_host ? group.order : null)} />
           <ProfileCard me={me} meta={meta} onSaved={(m) => { setMe(m); refreshCart() }} />
         </aside>
       </main>
@@ -173,7 +179,7 @@ export default function App() {
   )
 }
 
-function ProfileChips({ me }: { me: Me }) {
+function ProfileChips({ me, ctx }: { me: Me; ctx: Context | null }) {
   const chip = 'hidden md:inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium'
   return (
     <div id="profileChip" className="ml-2 flex items-center gap-1.5">
@@ -182,7 +188,7 @@ function ProfileChips({ me }: { me: Me }) {
       <span className={`${chip} ${me.allergens.length ? 'bg-amber-50 text-amber-800' : 'bg-stone-100 text-stone-600'}`}>
         {me.allergens.length ? `no ${me.allergens.join(', ').replaceAll('_', ' ')}` : 'no allergies'}
       </span>
-      <span className={`${chip} bg-stone-100 text-stone-600`}>📍 {me.city}</span>
+      <span id="weatherChip" className={`${chip} bg-stone-100 text-stone-600`}>{ctx ? `${icon(ctx)} ${ctx.weather ? `${ctx.weather.temp_c}°C · ` : ''}` : '📍 '}{me.city}</span>
       {me.budget ? <span className={`${chip} bg-stone-100 text-stone-600`}>budget {rupees(me.budget)}</span> : null}
     </div>
   )

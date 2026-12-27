@@ -5,7 +5,7 @@ D0003 Rava Upma with gluten + tree nut. D1201 is from another restaurant (R049).
 """
 
 from tests.test_mcp import call
-from tests.helpers import auth
+from tests.helpers import auth, track
 
 
 def group_with(client, eval_user, host_diet="veg", member_diet="nonveg", member_allergens=()):
@@ -99,3 +99,27 @@ def test_users_without_groups_see_no_change(client, eval_user):
     assert not any("Group order" in w for w in cart["warnings"])
     err, body = call(client, tok, "add_to_cart", dish_id="D0002")
     assert err and body["error"] == "DIET_CONFLICT"
+
+
+def test_guest_joins_by_link_without_signup_and_everyone_sees_the_bill_split_and_the_order(client, eval_user):
+    host, _, code = group_with(client, eval_user)
+    r = client.post(f"/api/groups/{code}/guest", json={"name": "Asha", "diet": "nonveg", "allergens": ["tree_nut"]})
+    assert r.status_code == 200, r.text
+    guest = track(client, r.json()["token"])
+    assert put(client, guest, code, "D0003", 1).json()["detail"]["error"] == "ALLERGEN_CONFLICT"  # her own profile
+    assert put(client, guest, code, "D0002", 2).status_code == 200
+
+    err, p = call(client, host, "preview_order")
+    assert not err
+    price = {i["dish_id"]: i["unit_price"] for i in p["items"]}
+    split = {m["name"]: m["amount"] for m in client.get(f"/api/groups/{code}", headers=auth(host)).json()["split"]}
+    assert split == {"Host": price["D0001"], "Asha": 2 * price["D0002"]} and sum(split.values()) == p["total"]
+
+    err, order = call(client, host, "place_order", confirmation_id=p["confirmation_id"])
+    assert not err
+    g = client.get(f"/api/groups/{code}", headers=auth(guest)).json()
+    assert g["order"]["order_id"] == order["order_id"] and g["order"]["status"]
+    assert g["order"]["cancellable"] is False and g["order"]["delivery_address"] == ""  # host's details stay private
+    assert [m for m in g["split"] if m["mine"]] == [{"name": "Asha", "amount": 2 * price["D0002"], "mine": True, "host": False}]
+    # The link stops creating accounts once the group is no longer open.
+    assert client.post(f"/api/groups/{code}/guest", json={"name": "Late", "diet": "veg"}).status_code == 404

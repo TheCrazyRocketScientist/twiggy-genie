@@ -124,12 +124,16 @@ def gate_place_order(messages: list[dict], args: dict) -> Optional[str]:
     return None
 
 
+def part_of_day(now: datetime) -> str:
+    return ("late night", "morning", "afternoon", "evening", "late night")[
+        (now.hour >= 5) + (now.hour >= 12) + (now.hour >= 17) + (now.hour >= 23)]
+
+
 def system_prompt(profile: dict) -> str:
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
     # Day and part of day only: enough for suggestions, and the prompt stays byte-identical for hours, so the
     # provider's prefix cache can reuse the whole conversation across turns (a per-minute clock broke it).
-    part = ("late night", "morning", "afternoon", "evening", "late night")[
-        (now.hour >= 5) + (now.hour >= 12) + (now.hour >= 17) + (now.hour >= 23)]
+    part = part_of_day(now)
     return SYSTEM.format(
         diet=profile["diet"], allergens=", ".join(profile["allergens"]) or "none", city=profile["city"],
         budget=f"₹{profile['budget']}" if profile.get("budget") else "not set", threshold=HIGH_VALUE_THRESHOLD,

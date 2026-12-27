@@ -4,11 +4,13 @@ import type { Meta } from '../lib/types'
 import { ProfileFields, profileFrom } from './ProfileFields'
 import { Button, inputClass, Label } from './ui'
 
-type Tab = 'demo' | 'login' | 'signup'
-const TABS: [Tab, string][] = [['demo', 'Quick demo'], ['login', 'Log in'], ['signup', 'Sign up']]
+type Tab = 'guest' | 'demo' | 'login' | 'signup'
 
-export function Auth({ meta, invited, onToken }: { meta: Meta; invited: boolean; onToken: (token: string) => void }) {
-  const [tab, setTab] = useState<Tab>('demo')
+// invite: the group code from an invite link. Then a friend can join as a guest: just a name, diet and allergies.
+export function Auth({ meta, invite, onToken }: { meta: Meta; invite: string | null; onToken: (token: string) => void }) {
+  const TABS: [Tab, string][] = [...(invite ? [['guest', 'Join as guest'] as [Tab, string]] : []),
+    ['demo', 'Quick demo'], ['login', 'Log in'], ['signup', 'Sign up']]
+  const [tab, setTab] = useState<Tab>(invite ? 'guest' : 'demo')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -32,12 +34,12 @@ export function Auth({ meta, invited, onToken }: { meta: Meta; invited: boolean;
         </div>
 
         <div className="rounded-3xl border border-stone-200/80 bg-white p-6 shadow-xl shadow-stone-900/5">
-          {invited && (
+          {invite && (
             <p className="mb-4 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-700">
-              You've been invited to a group order. Start a quick demo or log in to pick your dishes.
+              👥 You've been invited to a group order. Join as a guest to pick your own dishes, no sign-up needed.
             </p>
           )}
-          <div className="mb-2 grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1">
+          <div className={`mb-2 grid gap-1 rounded-xl bg-stone-100 p-1 ${invite ? 'grid-cols-4' : 'grid-cols-3'}`}>
             {TABS.map(([t, label]) => (
               <button key={t} type="button" onClick={() => { setTab(t); setError('') }}
                 className={`rounded-lg py-1.5 text-sm font-medium transition ${tab === t ? 'bg-white shadow-sm' : 'text-stone-500 hover:text-ink'}`}>
@@ -46,6 +48,15 @@ export function Auth({ meta, invited, onToken }: { meta: Meta; invited: boolean;
             ))}
           </div>
 
+          {tab === 'guest' && invite && (
+            <form id="f-guest" onSubmit={submit((f) => post(`/api/groups/${encodeURIComponent(invite)}/guest`,
+              { name: field(f, 'name'), ...profileFrom(f) }))}>
+              <Label>Your name</Label><input name="name" required maxLength={40} placeholder="So your friends know whose dish is whose" className={inputClass} />
+              <ProfileFields meta={meta} city={false} budget={false} />
+              <p className="mt-3 text-xs text-stone-500">Your dishes are checked against your diet and allergies. The host places the order.</p>
+              <Button variant="primary" type="submit" disabled={busy} className="mt-4 w-full py-2.5">Join the group order</Button>
+            </form>
+          )}
           {tab === 'demo' && (
             <form id="f-demo" onSubmit={submit((f) => post('/api/eval/token', profileFrom(f)))}>
               <p className="mt-3 text-sm text-stone-500">Creates a fresh test user with this profile (the same endpoint the automated tests use).</p>

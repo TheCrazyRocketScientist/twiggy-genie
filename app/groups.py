@@ -7,10 +7,10 @@ import uuid
 
 from sqlmodel import Session, select
 
-from app.commerce import CommerceError, _lock_cart, _member_portions, _open_group, _profile
+from app.commerce import CommerceError, _lock_cart, _member_portions, _open_group, _order_result, _profile
 from app.constants import MAX_QUANTITY
 from app.guardrails import block_reason
-from app.models import CartItem, Dish, GroupItem, GroupOrder, Restaurant, User, utcnow
+from app.models import CartItem, Dish, GroupItem, GroupOrder, Order, OrderItem, Restaurant, User, utcnow
 
 
 def _group(session: Session, code: str, lock: bool = False) -> GroupOrder:
@@ -125,7 +125,8 @@ def view(session: Session, user_id: uuid.UUID, code: str) -> dict:
     dishes = {d.id: d for d in session.exec(select(Dish).where(Dish.restaurant_id == restaurant.id)
                                             .order_by(Dish.price)).all()}
     items = []
-    for gi in session.exec(select(GroupItem).where(GroupItem.group_code == code)).all():
+    group_items = session.exec(select(GroupItem).where(GroupItem.group_code == code)).all()
+    for gi in group_items:
         d = dishes[gi.dish_id]
         items.append({"member": session.get(User, gi.member_user_id).name or "Guest", "mine": gi.member_user_id == user_id,
                       "dish_id": d.id, "name": d.name, "quantity": gi.quantity, "line_total": d.price * gi.quantity})
@@ -135,7 +136,37 @@ def view(session: Session, user_id: uuid.UUID, code: str) -> dict:
             block = block_reason(d, profile.diet, profile.allergens)
             menu.append({"dish_id": d.id, "name": d.name, "price": d.price, "veg_type": d.veg_type,
                          "allergens": d.allergens, "blocked": block.message if block else None})
+    host_name = session.get(User, group.host_user_id).name or "Host"
+    order = None
+    if group.order_id:  # members follow the order the host placed; only the host can cancel it
+        order = _order_result(session, session.get(Order, group.order_id)).model_dump(mode="json")
+        if not is_host:
+            order.update(delivery_address="", cancellable=False)
     return {"code": code, "status": group.status, "order_id": group.order_id, "is_host": is_host,
-            "host": session.get(User, group.host_user_id).name or "Host",
-            "restaurant": {"id": restaurant.id, "name": restaurant.name, "is_open": restaurant.is_open},
-            "items": items, "menu": menu}
+            "host": host_name, "restaurant": {"id": restaurant.id, "name": restaurant.name, "is_open": restaurant.is_open},
+            "items": items, "menu": menu, "split": _split(session, group, dishes, group_items, user_id, host_name),
+            "order": order}
+
+
+def _split(session: Session, group: GroupOrder, dishes: dict, group_items: list[GroupItem], user_id: uuid.UUID,
+           host_name: str) -> list[dict]:
+    """Who pays what: each member pays for their own dishes and the host pays for the rest of the cart (or of the
+    placed order, at the prices it was placed at). Delivery is free, so there is nothing else to share."""
+    if group.status == "closed":
+        return []
+    if group.order_id:
+        lines = session.exec(select(OrderItem).where(OrderItem.order_id == group.order_id)).all()
+        price = {li.dish_id: li.unit_price for li in lines}
+        total = session.get(Order, group.order_id).total
+    else:
+        lines = session.exec(select(CartItem).where(CartItem.user_id == group.host_user_id)).all()
+        price = {d_id: d.price for d_id, d in dishes.items()}
+        total = sum(price[li.dish_id] * li.quantity for li in lines)
+    owed: dict[uuid.UUID, int] = {}
+    for gi in group_items:
+        owed[gi.member_user_id] = owed.get(gi.member_user_id, 0) + price.get(gi.dish_id, dishes[gi.dish_id].price) * gi.quantity
+    split = [{"name": host_name, "amount": total - sum(owed.values()), "mine": user_id == group.host_user_id, "host": True}]
+    for member_id, amount in owed.items():
+        split.append({"name": session.get(User, member_id).name or "Guest", "amount": amount,
+                      "mine": member_id == user_id, "host": False})
+    return split

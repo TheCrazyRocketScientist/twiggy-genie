@@ -63,6 +63,12 @@ hidden-test user) take the same path as before. A member's change bumps the host
 any preview); the host can't replace the cart or cut a dish below members' portions while the group is open;
 placing the order closes the group. Group endpoints are REST + UI only: the MCP server keeps its 8 tools.
 
+Friends without an account join through `POST /api/groups/{code}/guest` (name, diet, allergens): a throwaway
+account in the host's city, like an eval-token user, created only while the group is open. The group view
+returns a bill split (each member's dishes at their prices; the host pays the rest of the cart, or of the placed
+order at its snapshot prices; delivery is free) and, once placed, the order's status for members, with the
+host's address removed and `cancellable` false: only the host can cancel.
+
 ### Voice (bonus)
 
 The browser records audio; `/api/voice/transcribe` sends it to Sarvam (`saaras:v4`, `mode=translit`) and the

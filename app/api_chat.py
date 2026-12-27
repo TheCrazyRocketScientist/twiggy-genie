@@ -3,8 +3,9 @@
 import json
 import uuid
 from collections import defaultdict, deque
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import anyio
 import anyio.to_thread
@@ -14,11 +15,12 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app import commerce
-from app.agent import run_turn
+from app.agent import part_of_day, run_turn
 from app.auth import bearer_token, current_user, per_minute_limit, streaming_user
 from app.config import CHAT_DAILY_BUDGET_USD, CHAT_TURNS_PER_MINUTE
 from app.commerce_types import CartView, CommerceError, OrderResult
 from app.db import engine, get_session
+from app.weather import current_conditions
 from app.models import Conversation, Message, Order, OrderItem, Profile, Restaurant, User
 
 router = APIRouter(prefix="/api")
@@ -177,3 +179,17 @@ async def order_events(order_id: str, user: User = Depends(streaming_user)):
             order = await anyio.to_thread.run_sync(snapshot)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _city(user_id: uuid.UUID) -> str:
+    with Session(engine) as s:
+        return s.get(Profile, user_id).city
+
+
+@router.get("/context")
+async def context(user: User = Depends(streaming_user)):
+    """Time of day and weather in the user's city, the same facts Genie's prompt gets, for the page to adapt to."""
+    city = await anyio.to_thread.run_sync(_city, user.id)
+    return {"city": city, "part_of_day": part_of_day(datetime.now(ZoneInfo("Asia/Kolkata"))),
+            "weather": await current_conditions(city)}
+

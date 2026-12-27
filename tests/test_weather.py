@@ -22,3 +22,17 @@ def test_unavailable_weather_is_omitted_not_an_error(monkeypatch):
     monkeypatch.setattr(weather, "_cache", {})
     assert asyncio.run(weather.current("Pune")) is None
     assert asyncio.run(weather.current("Atlantis")) is None
+
+
+def test_context_endpoint_gives_the_page_time_of_day_and_weather(client, eval_user, monkeypatch):
+    from app import api_chat
+    from tests.helpers import auth
+
+    async def fake(city):
+        return {"feel": "warm", "sky": "raining", "temp_c": 27} if city == "Mumbai" else None
+    monkeypatch.setattr(api_chat, "current_conditions", fake)
+    body = client.get("/api/context", headers=auth(eval_user(city="Mumbai"))).json()
+    assert body["city"] == "Mumbai" and body["weather"]["sky"] == "raining"
+    assert body["part_of_day"] in ("morning", "afternoon", "evening", "late night")
+    assert client.get("/api/context", headers=auth(eval_user(city="Pune"))).json()["weather"] is None
+    assert client.get("/api/context").status_code == 401

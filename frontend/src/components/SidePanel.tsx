@@ -40,8 +40,8 @@ export function CartCard({ cart, hosting, onInvite }: { cart: Cart | null; hosti
   )
 }
 
-// Group orders (bonus). The host shares a link; friends open it, sign in and pick dishes from the host's
-// restaurant. Each friend's dishes are checked server-side against the friend's own profile; only the host places.
+// Group orders (bonus). The host shares a link; friends open it, join as a guest (or sign in) and pick dishes from
+// the host's restaurant. Each friend's dishes are checked server-side against the friend's own profile; only the host places.
 export function GroupCard({ group, onChange, onDone }: { group: Group; onChange: () => void; onDone: () => void }) {
   const g = group
   const link = `${location.origin}/?group=${encodeURIComponent(g.code)}`
@@ -62,9 +62,22 @@ export function GroupCard({ group, onChange, onDone }: { group: Group; onChange:
           </div>
         )) : <Muted>No friends' dishes yet.</Muted>}
 
+        {g.split.length > 1 && (
+          <div id="split" className="mt-3 rounded-xl bg-stone-50 p-2.5">
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Bill split</p>
+            {g.split.map((m) => (
+              <div key={`${m.host}-${m.name}`} className={`flex justify-between py-0.5 text-sm ${m.mine ? 'font-semibold' : ''}`}>
+                <span>{m.name}{m.host ? ' (host)' : ''}{m.mine ? ' · you' : ''}</span>
+                <span className="tabular-nums text-brand-700">{rupees(m.amount)}</span>
+              </div>
+            ))}
+            <p className="mt-1 text-[11px] text-stone-400">Everyone pays for their own dishes. Delivery is free.</p>
+          </div>
+        )}
+
         {g.status !== 'open' ? (
           <>
-            {g.order_id && <Muted className="mt-2">Placed as {g.order_id}.</Muted>}
+            {g.order_id && <Muted className="mt-2">{g.is_host ? `Placed as ${g.order_id}.` : `${g.host} placed the order. Follow it in the Order panel.`}</Muted>}
             <Button type="button" onClick={onDone} className="mt-3 w-full">Done</Button>
           </>
         ) : g.is_host ? (

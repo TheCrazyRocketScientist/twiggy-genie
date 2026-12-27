@@ -138,8 +138,15 @@ def clip(script: str) -> str:
     return script[:end + 1 if end > 0 else SPEAK_MAX - len(tail)] + tail
 
 
+def without_order_ids(text: str) -> str:
+    """Order ids (ORD-6606C7695E) are for the screen; read aloud they are 10 characters of noise."""
+    text = re.sub(r"(?i)\b(order(?: placed| cancelled)?)\s*:?\s*\(?ORD-[0-9A-Z]+\)?", r"\1", text)
+    return re.sub(r"\bORD-[0-9A-Z]+", "your order", text)
+
+
 async def speech_script(text: str) -> tuple[str, dict]:
     """What to say for `text`, and how it was chosen: {"source": "model"|"rules", "p": float|None}."""
+    text = without_order_ids(text)  # before both versions, so the number check compares like with like
     screen = screen_text(text)[:1500]
     rules = for_speech(text)
     try:

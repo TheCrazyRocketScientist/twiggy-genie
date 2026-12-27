@@ -102,6 +102,8 @@ export interface Group {
   restaurant: { id: string; name: string }
   items: GroupItem[]
   menu: { dish_id: string; name: string; price: number; veg_type: string; blocked: string | null }[]
+  split: { name: string; amount: number; mine: boolean; host: boolean }[]
+  order: Order | null
 }
 
 // One chat message as the UI draws it: text and tool calls in the order they happened.

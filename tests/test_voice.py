@@ -122,3 +122,10 @@ def test_list_items_become_separate_sentences():
                             "- Veg Biryani — Desi House 12, ₹199, ~38 min\nWhich one?")
     assert said == ("Here are 2 picks. Paneer Tikka, Masala House 60, 231 rupees, about 46 minutes. "
                     "Veg Biryani, Desi House 12, 199 rupees, about 38 minutes. Which one?")
+
+
+def test_order_ids_are_not_read_aloud():
+    from app.voice import for_speech, without_order_ids
+    said = for_speech(without_order_ids("Order placed: ORD-6606C7695E. Masala Dosa from Sweet Corner 85, ₹272."))
+    assert "ORD" not in said and "6606" not in said and said.startswith("Order placed.") and "272 rupees" in said
+    assert for_speech(without_order_ids("ORD-AB12CD34EF is out for delivery.")) == "your order is out for delivery."

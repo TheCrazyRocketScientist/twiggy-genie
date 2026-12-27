@@ -4,8 +4,8 @@ import { inputClass, Label } from './ui'
 
 // Diet, allergens, city and budget: shared by quick demo, sign-up and the profile panel. Plain named inputs,
 // read with FormData by profileFrom() below.
-export function ProfileFields({ meta, city = true, locality = false, defaults }: {
-  meta: Meta; city?: boolean; locality?: boolean
+export function ProfileFields({ meta, city = true, locality = false, budget = true, defaults }: {
+  meta: Meta; city?: boolean; locality?: boolean; budget?: boolean
   defaults?: { diet?: string; allergens?: string[]; budget?: number | null }
 }) {
   const [chosenCity, setCity] = useState(Object.keys(meta.cities)[0])
@@ -43,8 +43,12 @@ export function ProfileFields({ meta, city = true, locality = false, defaults }:
           </select>
         </>
       )}
-      <Label>Budget per order (₹, optional)</Label>
-      <input name="budget" type="number" min={0} placeholder="e.g. 500" defaultValue={defaults?.budget ?? ''} className={inputClass} />
+      {budget && (
+        <>
+          <Label>Budget per order (₹, optional)</Label>
+          <input name="budget" type="number" min={0} placeholder="e.g. 500" defaultValue={defaults?.budget ?? ''} className={inputClass} />
+        </>
+      )}
     </>
   )
 }
