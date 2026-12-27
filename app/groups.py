@@ -32,6 +32,9 @@ def create(session: Session, host_id: uuid.UUID) -> dict:
     cart = _lock_cart(session, host_id)  # before the check: a double-click must not open two groups
     existing = _open_group(session, host_id)
     if existing:
+        if cart.restaurant_id and existing.restaurant_id != cart.restaurant_id:  # cart moved before anyone joined in
+            existing.restaurant_id = cart.restaurant_id
+            session.add(existing)
         session.commit()
         return view(session, host_id, existing.code)
     if cart.restaurant_id is None:
@@ -160,7 +163,7 @@ def _split(session: Session, group: GroupOrder, dishes: dict, group_items: list[
         total = session.get(Order, group.order_id).total
     else:
         lines = session.exec(select(CartItem).where(CartItem.user_id == group.host_user_id)).all()
-        price = {d_id: d.price for d_id, d in dishes.items()}
+        price = {d.id: d.price for d in session.exec(select(Dish).where(Dish.id.in_([li.dish_id for li in lines])))}
         total = sum(price[li.dish_id] * li.quantity for li in lines)
     owed: dict[uuid.UUID, int] = {}
     for gi in group_items:

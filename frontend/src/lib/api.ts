@@ -28,7 +28,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   }
   if (!r.ok) {
     const body = await r.json().catch(() => ({}))
-    throw new Error(errText(body.detail) || r.statusText)
+    throw new Error(errText(body.detail) || r.statusText || `Something went wrong (error ${r.status}). Please try again.`)
   }
   return (r.status === 204 ? null : await r.json()) as T
 }

@@ -138,3 +138,14 @@ def test_genie_can_add_a_friends_dishes_to_the_group_but_never_for_the_host(clie
     err, body = _group_set(me(member), code, "D0001", 2)
     assert not err and body["your_items"][0]["quantity"] == 2 and len(body["bill_split"]) == 2
     assert "2 x" in _group_context(me(member), code)["mine"]
+
+
+def test_host_switching_restaurant_before_anyone_joins_moves_the_group_instead_of_crashing(client, eval_user):
+    host, member, code = group_with(client, eval_user)
+    assert not call(client, host, "add_to_cart", dish_id="D0001", quantity=0, set_quantity=True)[0]
+    assert not call(client, host, "add_to_cart", dish_id="D1201")[0]  # R049, while the group is still empty
+    g = client.get(f"/api/groups/{code}", headers=auth(host))
+    assert g.status_code == 200 and g.json()["restaurant"]["id"] == "R049"
+    again = client.post("/api/groups", headers=auth(host))  # clicking Invite again: same group, no 500
+    assert again.status_code == 200 and again.json()["code"] == code
+    assert put(client, member, code, "D1201", 1).status_code == 200  # friends now order from the new restaurant

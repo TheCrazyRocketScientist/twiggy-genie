@@ -392,6 +392,10 @@ def add_to_cart(session: Session, user_id: uuid.UUID, dish_id: str, quantity: in
         cart.restaurant_id = None
     elif not removing:  # removing a dish that was not in the cart must not move the cart to its restaurant
         cart.restaurant_id = dish.restaurant_id
+        group = _open_group(session, user_id)
+        if group and group.restaurant_id != dish.restaurant_id:  # only possible before any member added a dish
+            group.restaurant_id = dish.restaurant_id
+            session.add(group)
     cart.version += 1  # invalidates every outstanding preview of this cart
     cart.updated_at = utcnow()
     session.add(cart)
