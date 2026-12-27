@@ -6,7 +6,7 @@ endpoint and the web page. Postgres (Neon) holds all state. The LLM is called th
 ```mermaid
 flowchart LR
     subgraph clients[Clients]
-        UI["Genie web page<br/>(static HTML/JS at /)"]
+        UI["Genie web app<br/>(React, built into app/static, served at /)"]
         EXT["Any MCP client<br/>(Claude, Cursor, MCP Inspector,<br/>the hidden tests)"]
     end
 
@@ -201,7 +201,7 @@ Notes:
 | Hand-written agent loop (~200 lines), no LangGraph | Easy to read, debug and explain; the loop is just "call model → run tools → repeat" | Features like checkpointing would have to be written by hand |
 | Confirmation gate in the agent *and* confirmation ids in the server | The server can't see the conversation, and the agent can't be trusted alone | Two places to keep consistent; both are unit-tested |
 | Sanitise injected text at seed time | The model never sees the instructions; works for every client, including the judges' agent | A regex filter can miss novel phrasings; the raw description isn't served at all |
-| Static HTML/JS page instead of Next.js | No build step, served by the backend, short enough to read in full | Plainer UI |
+| React SPA (Vite), built output committed, served by FastAPI; not Next.js | Same origin as the API (no CORS), the deploy stays Python-only, tool results render as cards (restaurants, preview receipt, order) | A build step for UI changes, and built files in git that must be rebuilt with every UI change |
 | Status derived from timestamps | No worker, no cron, restart-safe | Simulated time: an order is "delivered" after ~3 min while the quoted ETA is realistic (24–45 min) |
 | `create_all()` instead of migrations | Faster iteration while the schema changed daily | Schema changes need a reset; Alembic is listed as next step |
 | `deepseek/deepseek-v4.1-flash-1214` | Fastest (1.3–2.3 s first call) and the only one of 4 DeepSeek models benchmarked that chose correct tool arguments 3/3 times; ~$0.002 per turn | A cheap model: occasional extra tool calls (avg ~5 per request) |
@@ -232,6 +232,7 @@ Notes:
 | `app/voice.py`, `app/api_voice.py` | Sarvam speech-to-text / text-to-speech and their endpoints |
 | `app/weather.py` | Current weather per city (Open-Meteo) for suggestions |
 | `app/sanitize.py` | Injection filter for restaurant descriptions |
-| `app/static/index.html` | The Genie page |
+| `frontend/src/` | The Genie web app: `App.tsx` (state, chat streaming, tracking), `components/` (chat, tool-result cards, side panel, sign-in), `lib/` (API client, SSE reader, voice) |
+| `app/static/` | Built output of `frontend/` (`npm run build`), served at `/` and `/assets` |
 | `evals/run_eval.py` | M6 eval harness: dataset / adversarial / holdout sets, `--repeat k` (pass^k), `--foreign MODEL` (generic outside agent) |
 | `scripts/seed.py`, `scripts/demo_users.py` | Load the dataset; create the README's test logins |

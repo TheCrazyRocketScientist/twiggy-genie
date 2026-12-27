@@ -1,0 +1,19 @@
+@import '@fontsource-variable/inter';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-brand-50: #fff4ef;
+  --color-brand-100: #ffe4d8;
+  --color-brand-500: #f05a28;
+  --color-brand-600: #dc4a1a;
+  --color-brand-700: #b83a12;
+  --color-ink: #1c1917;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-stone-100 text-ink antialiased; }
+
+/* Genie's replies (rendered from minimal markdown) */
+.prose-chat ul { @apply my-1.5 list-disc space-y-0.5 pl-5; }
+.prose-chat b { @apply font-semibold; }

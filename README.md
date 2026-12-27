@@ -258,6 +258,15 @@ To step through the code, open the folder in VS Code and press **F5** ("Server (
 `.vscode/launch.json`, port 8010). Genie's MCP calls go to the same process, so a breakpoint in
 `agent.gate_place_order` or `commerce.place_order` stops on a real chat turn.
 
+**Frontend** (`frontend/`, React + TypeScript + Vite + Tailwind). The built app is committed to `app/static/`,
+so running or deploying the backend needs no Node. To change the UI (Node 20+):
+
+```bash
+cd frontend && npm install
+npm run dev      # http://localhost:5173, proxies /api to a backend on port 8010 (F5 above)
+npm run build    # writes app/static/; commit it with the source change
+```
+
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | Postgres URL (Neon pooled URL recommended) |
@@ -318,6 +327,8 @@ December. Commits co-written with it carry a `Co-Authored-By: Claude` trailer.
   - Accepting and warning on unknown allergens instead of rejecting them.
   - Moving to Alembic later rather than now.
   - The deploy target, and pushing on through all requirements and the bonus features.
+  - Rebuilding the web page as a React app on the last day (27 December), on a branch with a tagged rollback
+    point, after weighing it against polishing the plain HTML page.
 - **What the AI did:**
   - Analysed the dataset. That found 9 closed restaurants, 8 injected descriptions, spice levels 0–5 where
     the README says 1–5, no Chinese restaurants in Hyderabad, and no biryani in Pune or Delhi.

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api_account import router as account_router
@@ -33,9 +34,15 @@ def health():
     return {"status": "ok", "db": "ok"}
 
 
+STATIC = Path(__file__).parent / "static"  # the React app, built from frontend/ (npm run build)
+
+
 @app.get("/", include_in_schema=False)
 def genie_ui():
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")  # hashed file names: cache-safe
 
 
 # Serves POST /mcp. Mounted last at the root so the routes above take precedence.
