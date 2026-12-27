@@ -117,7 +117,11 @@ export default function App() {
     try {
       const r = await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeader() },
-        body: JSON.stringify({ message: text, ...(conv.current ? { conversation_id: conv.current } : {}) }),
+        body: JSON.stringify({
+          message: text, ...(conv.current ? { conversation_id: conv.current } : {}),
+          // A friend in an open group: Genie can add their dishes to it (the host's own chat is ordinary).
+          ...(group && !group.is_host && group.status === 'open' ? { group_code: group.code } : {}),
+        }),
       })
       if (!r.ok) throw new Error(errText((await r.json().catch(() => ({}))).detail) || r.statusText)
       for await (const e of sseEvents<ChatEvent>(r)) {
@@ -128,6 +132,7 @@ export default function App() {
           const p = reply.parts.find((x): x is ToolPart => x.kind === 'tool' && x.id === e.id)
           if (p) { p.status = e.ok ? 'ok' : 'bad'; p.result = e.result }
           if (CART_TOOLS.has(e.name)) refreshCart()
+          if (e.name === 'add_to_group') refreshGroup()
           if (e.ok && e.result.order_id) { setOrder(e.result); watchOrder(e.result.order_id) }
         }
         else if (e.type === 'done') reply.meta = `${e.tool_calls} tool call(s) · ${e.latency_s}s · $${e.usage.cost.toFixed(5)}`

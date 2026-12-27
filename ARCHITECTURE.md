@@ -69,6 +69,12 @@ returns a bill split (each member's dishes at their prices; the host pays the re
 order at its snapshot prices; delivery is free) and, once placed, the order's status for members, with the
 host's address removed and `cancellable` false: only the host can cancel.
 
+A friend adds dishes by talking to Genie. When the page sends a `group_code` with a chat message and the caller
+is a member (not the host) of that open group, Genie gets the group's restaurant in its prompt and one extra
+tool, `add_to_group`, which the chat endpoint runs as `groups.set_item` (the same per-person checks as the REST
+endpoint). The tool exists only in Genie: the MCP server keeps exactly its 8 tools, and the host's own chat is
+unchanged.
+
 ### Voice (bonus)
 
 The browser records audio; `/api/voice/transcribe` sends it to Sarvam (`saaras:v4`, `mode=translit`) and the

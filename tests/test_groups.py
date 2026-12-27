@@ -123,3 +123,18 @@ def test_guest_joins_by_link_without_signup_and_everyone_sees_the_bill_split_and
     assert [m for m in g["split"] if m["mine"]] == [{"name": "Asha", "amount": 2 * price["D0002"], "mine": True, "host": False}]
     # The link stops creating accounts once the group is no longer open.
     assert client.post(f"/api/groups/{code}/guest", json={"name": "Late", "diet": "veg"}).status_code == 404
+
+
+def test_genie_can_add_a_friends_dishes_to_the_group_but_never_for_the_host(client, eval_user):
+    import uuid as _uuid
+    from app.api_chat import _group_context, _group_set
+    host, member, code = group_with(client, eval_user, member_diet="veg", member_allergens=["tree_nut"])
+    me = lambda tok: _uuid.UUID(client.get("/api/me", headers=auth(tok)).json()["id"])
+    assert _group_context(me(host), code) is None  # the host's chat stays ordinary
+    ctx = _group_context(me(member), code)
+    assert ctx["restaurant_id"] == "R001" and ctx["mine"] == "none yet"
+    err, body = _group_set(me(member), code, "D0003", 1)  # tree nut: the friend's own allergy still applies
+    assert err and body["error"] == "ALLERGEN_CONFLICT"
+    err, body = _group_set(me(member), code, "D0001", 2)
+    assert not err and body["your_items"][0]["quantity"] == 2 and len(body["bill_split"]) == 2
+    assert "2 x" in _group_context(me(member), code)["mine"]

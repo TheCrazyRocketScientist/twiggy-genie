@@ -9,7 +9,7 @@ import json
 import re
 import time
 from datetime import datetime
-from typing import AsyncIterator, Callable, Optional
+from typing import AsyncIterator, Awaitable, Callable, Optional
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -140,9 +140,31 @@ def system_prompt(profile: dict) -> str:
         recent="; ".join(profile.get("recent_orders") or []) or "none", weather=profile.get("weather") or "unknown", now=f"{now:%A} {part}")
 
 
+# Group orders (bonus): a friend in someone else's group adds dishes by talking to Genie. This tool exists only in
+# Genie (it runs groups.set_item on the server, with the same per-person diet and allergen checks); the MCP server
+# keeps exactly its 8 tools.
+ADD_TO_GROUP = {"type": "function", "function": {
+    "name": "add_to_group",
+    "description": "Set the user's own quantity of a dish in the group order they joined (0 removes it). Only "
+                   "dishes from the group's restaurant; checked against the user's diet and allergens.",
+    "parameters": {"type": "object", "required": ["dish_id", "quantity"], "properties": {
+        "dish_id": {"type": "string", "description": "Dish id from get_menu, e.g. D0001."},
+        "quantity": {"type": "integer", "minimum": 0, "maximum": 50,
+                     "description": "The user's total quantity of this dish in the group, not an increment."}}}}}
+
+GROUP_PROMPT = """
+
+GROUP ORDER: the user has joined {host}'s group order from {restaurant} (restaurant id {restaurant_id}). The user's
+dishes in it so far: {mine}. To add or change the user's dishes, call add_to_group with the user's total quantity
+of each dish (0 removes it); find dishes with get_menu(restaurant_id="{restaurant_id}"). Do not use add_to_cart,
+preview_order or place_order for the group: the host places the order. After a change, tell the user what they
+have in the group and their share of the bill."""
+
+
 async def run_turn(token: str, profile: dict, messages: list[dict], user_text: str, *, system: Optional[str] = None,
                    gate: bool = True, model: str = GENIE_MODEL, mcp_url: str = MCP_URL,
-                   on_cost: Callable[[float], None] = lambda usd: None) -> AsyncIterator[dict]:
+                   on_cost: Callable[[float], None] = lambda usd: None, group: Optional[dict] = None,
+                   group_add: Optional[Callable[[str, int], Awaitable[tuple[bool, dict]]]] = None) -> AsyncIterator[dict]:
     """Run one user turn. Appends the new messages to `messages` (OpenAI format) and yields UI events:
     text, tool_call, tool_result, done (with usage), error.
 
@@ -161,14 +183,15 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                 _tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
                                                             "parameters": t.input_schema}}
                           for t in (await mcp.list_tools()).tools]
-            tools = _tools
+            tools = _tools + [ADD_TO_GROUP] if group and group_add else _tools
+            system_text = system or system_prompt(profile) + (GROUP_PROMPT.format(**group) if group and group_add else "")
             while steps < MAX_STEPS:
                 steps += 1
                 text, calls, t0 = "", {}, time.time()
                 stream = await llm.chat.completions.create(
                     model=model, stream=True, tools=tools, stream_options={"include_usage": True},
                     extra_body={"provider": PROVIDER} if model == GENIE_MODEL else {},  # cap is tuned for our model
-                    messages=[{"role": "system", "content": system or system_prompt(profile)}] + _for_llm(messages))
+                    messages=[{"role": "system", "content": system_text}] + _for_llm(messages))
                 async for chunk in stream:
                     if chunk.usage:
                         usage["prompt_tokens"] += chunk.usage.prompt_tokens
@@ -204,7 +227,10 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
                     tool_calls += 1
                     yield {"type": "tool_call", "id": c["id"], "name": c["name"], "args": c["args"]}
                     t0 = time.time()
-                    result = await _call_tool(mcp, messages, c, gate)
+                    if c["name"] == "add_to_group" and group_add:
+                        result = await _call_group_tool(group_add, c)
+                    else:
+                        result = await _call_tool(mcp, messages, c, gate)
                     tool_s += time.time() - t0
                     messages.append(result)
                     yield {"type": "tool_result", "id": c["id"], "name": c["name"], "ok": not result["is_error"],
@@ -214,6 +240,15 @@ async def run_turn(token: str, profile: dict, messages: list[dict], user_text: s
     yield {"type": "done", "model": model, "steps": steps, "tool_calls": tool_calls, "latency_s": round(time.time() - started, 2),
            "llm_s": round(llm_s, 2), "tool_s": round(tool_s, 2), "ttft_s": ttft,
            "usage": usage}
+
+
+async def _call_group_tool(group_add: Callable[[str, int], Awaitable[tuple[bool, dict]]], call: dict) -> dict:
+    try:
+        args = json.loads(call["args"] or "{}")
+        is_error, content = await group_add(str(args["dish_id"]), int(args["quantity"]))
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+        is_error, content = True, {"error": "BAD_ARGUMENTS", "message": "add_to_group needs dish_id and quantity."}
+    return {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(content), "is_error": is_error}
 
 
 async def _call_tool(mcp: Client, messages: list[dict], call: dict, gate: bool = True) -> dict:

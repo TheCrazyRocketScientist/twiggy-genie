@@ -41,16 +41,11 @@ export function CartCard({ cart, hosting, onInvite }: { cart: Cart | null; hosti
 }
 
 // Group orders (bonus). The host shares a link; friends open it, join as a guest (or sign in) and pick dishes from
-// the host's restaurant. Each friend's dishes are checked server-side against the friend's own profile; only the host places.
+// the host's restaurant by telling Genie (add_to_group). Each friend's dishes are checked server-side against the friend's own
+// profile; only the host places.
 export function GroupCard({ group, onChange, onDone }: { group: Group; onChange: () => void; onDone: () => void }) {
   const g = group
   const link = `${location.origin}/?group=${encodeURIComponent(g.code)}`
-  const mine = Object.fromEntries(g.items.filter((i) => i.mine).map((i) => [i.dish_id, i.quantity]))
-  const setQty = async (dish_id: string, quantity: number) => {
-    try { await api(`/api/groups/${g.code}/items`, { method: 'PUT', body: JSON.stringify({ dish_id, quantity }) }) }
-    catch (e) { alert((e as Error).message) }
-    onChange()
-  }
   return (
     <Card title="Group order" icon="👥" action={<span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">{g.status}</span>}>
       <div id="group">
@@ -92,34 +87,14 @@ export function GroupCard({ group, onChange, onDone }: { group: Group; onChange:
             </div>
           </>
         ) : (
-          <>
-            <p className="mb-1 mt-3 text-xs font-medium text-stone-500">Menu, checked against <i>your</i> profile:</p>
-            <div className="max-h-72 overflow-y-auto pr-1">
-              {g.menu.map((d) => (
-                <div key={d.dish_id} className={`menuline flex items-center gap-2 py-1 text-sm ${d.blocked ? 'blocked opacity-45' : ''}`} title={d.blocked ?? ''}>
-                  <VegDot type={d.veg_type} />
-                  <span className="min-w-0 flex-1 truncate">{d.name} · {rupees(d.price)}</span>
-                  {d.blocked ? <span className="text-xs text-stone-500">not for you</span> : (
-                    <span className="flex items-center gap-1.5">
-                      <QtyButton label="−" onClick={() => setQty(d.dish_id, Math.max(0, (mine[d.dish_id] || 0) - 1))} />
-                      <span className="w-4 text-center tabular-nums">{mine[d.dish_id] || 0}</span>
-                      <QtyButton label="+" onClick={() => setQty(d.dish_id, (mine[d.dish_id] || 0) + 1)} />
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </>
+          <p id="groupHint" className="mt-3 rounded-xl bg-brand-50 px-3 py-2 text-sm text-brand-700">
+            💬 Tell Genie what you'd like from {g.restaurant.name}, e.g. "add a masala dosa". It's checked against <i>your</i> diet and allergies, and {g.host} places the order.
+          </p>
         )}
       </div>
     </Card>
   )
 }
-
-const QtyButton = ({ label, onClick }: { label: string; onClick: () => void }) => (
-  <button type="button" onClick={onClick}
-    className="grid size-6 place-items-center rounded-md border border-stone-200 text-sm hover:border-brand-500 hover:text-brand-600">{label}</button>
-)
 
 export function OrderCard({ order }: { order: Order | null }) {
   const at = order ? STAGES.indexOf(order.status) : -1

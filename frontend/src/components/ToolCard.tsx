@@ -4,7 +4,7 @@ import type { Dish, Order, Preview, RestaurantMatch, ToolPart } from '../lib/typ
 import { VegDot } from './ui'
 
 const LABELS: Record<string, string> = {
-  search_restaurants: 'Searched restaurants', get_menu: 'Opened the menu', add_to_cart: 'Updated the cart',
+  add_to_group: 'Updated your dishes in the group', search_restaurants: 'Searched restaurants', get_menu: 'Opened the menu', add_to_cart: 'Updated the cart',
   view_cart: 'Checked the cart', preview_order: 'Prepared the order preview', place_order: 'Placed the order',
   track_order: 'Tracked the order', cancel_order: 'Cancelled the order',
 }

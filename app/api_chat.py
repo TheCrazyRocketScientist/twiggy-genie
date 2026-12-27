@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from app import commerce
+from app import commerce, groups
 from app.agent import part_of_day, run_turn
 from app.auth import bearer_token, current_user, per_minute_limit, streaming_user
 from app.config import CHAT_DAILY_BUDGET_USD, CHAT_TURNS_PER_MINUTE
@@ -29,6 +29,32 @@ router = APIRouter(prefix="/api")
 class ChatIn(BaseModel):
     conversation_id: Optional[uuid.UUID] = None
     message: str = Field(min_length=1, max_length=2000)
+    group_code: Optional[str] = Field(default=None, max_length=40)  # a friend's open group: Genie can add to it
+
+
+def _group_context(user_id: uuid.UUID, code: str) -> Optional[dict]:
+    """What Genie needs to add dishes for a friend in someone else's open group; None for the host, a closed
+    group, or an unknown code (then the turn is an ordinary one)."""
+    with Session(engine) as s:
+        try:
+            g = groups.view(s, user_id, code)
+        except CommerceError:
+            return None
+    if g["is_host"] or g["status"] != "open":
+        return None
+    mine = ", ".join(f"{i['quantity']} x {i['name']} [{i['dish_id']}]" for i in g["items"] if i["mine"]) or "none yet"
+    return {"code": code, "host": g["host"], "restaurant": g["restaurant"]["name"],
+            "restaurant_id": g["restaurant"]["id"], "mine": mine}
+
+
+def _group_set(user_id: uuid.UUID, code: str, dish_id: str, quantity: int) -> tuple[bool, dict]:
+    with Session(engine) as s:
+        try:
+            g = groups.set_item(s, user_id, code, dish_id, quantity)
+        except CommerceError as e:
+            return True, e.as_dict()
+    return False, {"your_items": [{k: i[k] for k in ("dish_id", "name", "quantity", "line_total")} for i in g["items"] if i["mine"]],
+                   "bill_split": g["split"], "restaurant": g["restaurant"]["name"]}
 
 
 def _load(user_id: uuid.UUID, conversation_id: Optional[uuid.UUID], first_message: str) -> tuple[uuid.UUID, dict, list[dict]]:
@@ -113,13 +139,18 @@ def _sse(event: dict) -> str:
 async def chat(body: ChatIn, user: User = Depends(streaming_user), token: str = Depends(bearer_token)):
     _check_limits(user.id)
     conv_id, profile, history = await anyio.to_thread.run_sync(_load, user.id, body.conversation_id, body.message)
+    group = await anyio.to_thread.run_sync(_group_context, user.id, body.group_code) if body.group_code else None
+
+    async def group_add(dish_id: str, quantity: int) -> tuple[bool, dict]:
+        return await anyio.to_thread.run_sync(_group_set, user.id, group["code"], dish_id, quantity)
 
     async def stream():
         yield _sse({"type": "conversation", "id": str(conv_id)})
         messages = list(history)
         new = None
         try:
-            async for event in run_turn(token, profile, messages, body.message, on_cost=_add_spend):
+            async for event in run_turn(token, profile, messages, body.message, on_cost=_add_spend,
+                                        group=group, group_add=group_add if group else None):
                 yield _sse(event)
             new = messages[len(history):]
         except Exception:
