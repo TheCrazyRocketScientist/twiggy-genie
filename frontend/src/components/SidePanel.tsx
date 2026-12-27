@@ -81,6 +81,9 @@ export function GroupCard({ group, onChange, onDone }: { group: Group; onChange:
             <input id="groupLink" readOnly value={link} onFocus={(e) => e.target.select()}
               className="w-full rounded-lg border border-stone-200 bg-stone-50 px-2 py-1.5 font-mono text-[11px]" />
             <p className="mt-2 text-xs text-stone-400">Ask Genie to place the order when everyone's done.</p>
+            <p id="groupTip" className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+              Trying it yourself? Open the link in an incognito window or another browser. This browser is signed in as the host, so it can't join as a friend.
+            </p>
             <div className="mt-2 flex gap-2">
               <Button id="copyLink" type="button" onClick={() => navigator.clipboard?.writeText(link)} className="flex-1">Copy link</Button>
               <Button id="closeGroup" type="button" variant="ghost" onClick={async () => { await api(`/api/groups/${g.code}`, { method: 'DELETE' }); onChange() }}>Close group</Button>
